@@ -1,19 +1,20 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.inbound.dto.WikimediaChangeDto;
+import com.tony.pelton.config.KafkaConfig;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
-import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.util.retry.Retry;
+import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 
@@ -26,13 +27,15 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 
 	private static final int MAX_IN_MEMORY_SIZE = 2 * 1024 * 1024;
 
-	private final WikimediaStreamUseCase wikimediaStreamUseCase;
+	private final KafkaTemplate<String, String> kafkaTemplate;
+
+	private final ObjectMapper objectMapper;
 
 	private final WebClient webClient;
 
-	public WikimediaSseAdapter(
-			@Qualifier("wikimediaStreamUseCase") WikimediaStreamUseCase wikimediaStreamUseCase) {
-		this.wikimediaStreamUseCase = wikimediaStreamUseCase;
+	public WikimediaSseAdapter(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper) {
+		this.kafkaTemplate = kafkaTemplate;
+		this.objectMapper = objectMapper;
 		this.webClient = WebClient.builder()
 				.codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_SIZE))
 				.defaultHeader(HttpHeaders.USER_AGENT, "Pelton/0.0.1 (https://github.com/jjkim01/pelton)")
@@ -66,7 +69,14 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 		}
 		try {
 			WikimediaChangeEvent event = data.toDomain();
-			wikimediaStreamUseCase.process(event);
+			String key = event.wiki() + ":" + event.title();
+			String value = objectMapper.writeValueAsString(event);
+			kafkaTemplate.send(KafkaConfig.WIKI_RECENTCHANGE_TOPIC, key, value)
+					.whenComplete((result, ex) -> {
+						if (ex != null) {
+							log.warn("wiki-recentchange 발행에 실패했습니다. key={}", key, ex);
+						}
+					});
 		}
 		catch (RuntimeException ex) {
 			log.warn("recentchange 이벤트를 건너뜁니다. title={}", data.title(), ex);

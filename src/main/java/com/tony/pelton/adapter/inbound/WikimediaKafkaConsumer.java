@@ -1,0 +1,40 @@
+package com.tony.pelton.adapter.inbound;
+
+import com.tony.pelton.config.KafkaConfig;
+import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
+
+@Component
+public class WikimediaKafkaConsumer {
+
+	private static final Logger log = LoggerFactory.getLogger(WikimediaKafkaConsumer.class);
+
+	private final WikimediaStreamUseCase wikimediaStreamUseCase;
+
+	private final ObjectMapper objectMapper;
+
+	public WikimediaKafkaConsumer(
+			@Qualifier("wikimediaStreamUseCase") WikimediaStreamUseCase wikimediaStreamUseCase,
+			ObjectMapper objectMapper) {
+		this.wikimediaStreamUseCase = wikimediaStreamUseCase;
+		this.objectMapper = objectMapper;
+	}
+
+	@KafkaListener(topics = KafkaConfig.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")
+	public void consume(String payload) {
+		try {
+			WikimediaChangeEvent event = objectMapper.readValue(payload, WikimediaChangeEvent.class);
+			wikimediaStreamUseCase.process(event);
+		}
+		catch (RuntimeException ex) {
+			log.warn("wiki-recentchange 메시지를 건너뜁니다.", ex);
+		}
+	}
+
+}

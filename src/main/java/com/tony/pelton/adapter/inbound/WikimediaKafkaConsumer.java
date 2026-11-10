@@ -30,11 +30,21 @@ public class WikimediaKafkaConsumer {
 	public void consume(String payload) {
 		try {
 			WikimediaChangeEvent event = objectMapper.readValue(payload, WikimediaChangeEvent.class);
+			if (!isArticleChange(event)) {
+				return;
+			}
 			wikimediaStreamUseCase.process(event);
 		}
 		catch (RuntimeException ex) {
 			log.warn("wiki-recentchange 메시지를 건너뜁니다.", ex);
 		}
+	}
+
+	private static boolean isArticleChange(WikimediaChangeEvent event) {
+		if (event.namespace() == null || event.namespace() != 0) {
+			return false;
+		}
+		return "edit".equals(event.type()) || "new".equals(event.type());
 	}
 
 }

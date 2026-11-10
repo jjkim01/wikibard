@@ -2,21 +2,91 @@ package com.tony.pelton.core.service;
 
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.WindowStateStorePort;
+
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 위키피디아 실시간 편집 스트림의 워킹 스켈레톤.
- * 수신 이벤트의 주요 필드를 로그로 남긴다.
+ * 동일 문서가 최근 5분 안에 10회 이상 수정되면 버스트로 알린다.
+ * 임계값을 넘긴 뒤에는 5분 쿨다운으로 반복 알림을 막는다.
  */
 public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
-	private static final Logger log = LoggerFactory.getLogger(WikimediaStreamService.class);
+	static final long WINDOW_MILLIS = 300_000L;
+
+	static final long BURST_THRESHOLD = 10L;
+
+	static final long COOLDOWN_MILLIS = 300_000L;
+
+	private final WindowStateStorePort windowStateStorePort;
+
+	private final NotificationPort notificationPort;
+
+	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
+
+	public WikimediaStreamService(WindowStateStorePort windowStateStorePort, NotificationPort notificationPort) {
+		this.windowStateStorePort = windowStateStorePort;
+		this.notificationPort = notificationPort;
+	}
 
 	@Override
 	public void process(WikimediaChangeEvent event) {
-		log.info("위키피디아 편집 수신: wiki={}, title={}, user={}, bot={}",
-				event.wiki(), event.title(), event.user(), event.bot());
+		if (event.wiki() == null || event.title() == null) {
+			return;
+		}
+
+		long now = System.currentTimeMillis();
+		long from = now - WINDOW_MILLIS;
+		String key = windowKey(event);
+		String member = memberOf(event, now);
+
+		windowStateStorePort.record(key, now, member);
+		if (event.bot()) {
+			windowStateStorePort.record(botWindowKey(event), now, member);
+		}
+
+		long count = windowStateStorePort.countBetween(key, from, now);
+		if (count < BURST_THRESHOLD) {
+			cooldownUntil.computeIfPresent(key, (ignored, until) -> until <= now ? null : until);
+			return;
+		}
+		if (!tryAcquireCooldown(key, now)) {
+			return;
+		}
+
+		long botCount = windowStateStorePort.countBetween(botWindowKey(event), from, now);
+		long userCount = Math.max(0L, count - botCount);
+		notificationPort.send(
+				"문서=%s, 위키=%s, 최근 5분 편집=%d회, 마지막 편집자=%s, 봇=%s, 봇 편집=%d회, 사용자 편집=%d회"
+						.formatted(event.title(), event.wiki(), count, event.user(), event.bot(), botCount, userCount));
+	}
+
+	private boolean tryAcquireCooldown(String key, long now) {
+		boolean[] acquired = {false};
+		cooldownUntil.compute(key, (ignored, until) -> {
+			if (until == null || until <= now) {
+				acquired[0] = true;
+				return now + COOLDOWN_MILLIS;
+			}
+			return until;
+		});
+		return acquired[0];
+	}
+
+	private static String windowKey(WikimediaChangeEvent event) {
+		return "wiki:burst:" + event.wiki() + ":" + event.title();
+	}
+
+	private static String botWindowKey(WikimediaChangeEvent event) {
+		return "wiki:burst:bot:" + event.wiki() + ":" + event.title();
+	}
+
+	private static String memberOf(WikimediaChangeEvent event, long now) {
+		if (event.eventId() != null) {
+			return event.eventId();
+		}
+		return event.user() + "@" + now;
 	}
 
 }

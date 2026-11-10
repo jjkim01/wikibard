@@ -1,6 +1,8 @@
 package com.tony.pelton.config;
 
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.WindowStateStorePort;
 import com.tony.pelton.core.service.WikimediaStreamService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -9,8 +11,10 @@ import org.springframework.context.annotation.Configuration;
 public class CoreConfig {
 
 	@Bean(name = "wikimediaStreamUseCase")
-	public WikimediaStreamUseCase wikimediaStreamUseCase() {
-		return new WikimediaStreamService();
+	public WikimediaStreamUseCase wikimediaStreamUseCase(
+			WindowStateStorePort windowStateStorePort,
+			NotificationPort notificationPort) {
+		return new WikimediaStreamService(windowStateStorePort, notificationPort);
 	}
 
 }

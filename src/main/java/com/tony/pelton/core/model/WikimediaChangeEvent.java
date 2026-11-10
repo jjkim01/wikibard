@@ -12,6 +12,9 @@ import java.time.Instant;
  * @param bot       봇 계정 여부
  * @param timestamp 편집 시각
  * @param comment   편집 요약
+ * @param namespace 위키 네임스페이스. 0이면 본문
+ * @param type      변경 종류 (edit, new 등)
+ * @param url       문서 주소
  */
 public record WikimediaChangeEvent(
 		String eventId,
@@ -20,6 +23,9 @@ public record WikimediaChangeEvent(
 		String user,
 		boolean bot,
 		Instant timestamp,
-		String comment
+		String comment,
+		Integer namespace,
+		String type,
+		String url
 ) {
 }

@@ -1,6 +1,7 @@
 package com.tony.pelton.adapter.inbound.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 
 import java.time.Instant;
@@ -18,7 +19,9 @@ public record WikimediaChangeDto(
 		Long timestamp,
 		String user,
 		boolean bot,
-		String wiki
+		String wiki,
+		Integer namespace,
+		@JsonProperty("title_url") String titleUrl
 ) {
 
 	@JsonIgnoreProperties(ignoreUnknown = true)
@@ -37,8 +40,42 @@ public record WikimediaChangeDto(
 				user,
 				bot,
 				resolveTimestamp(),
-				comment
+				comment,
+				namespace,
+				type,
+				resolveUrl()
 		);
+	}
+
+	private String resolveUrl() {
+		if (titleUrl != null && !titleUrl.isBlank()) {
+			return titleUrl;
+		}
+		if (meta != null && meta.uri() != null && !meta.uri().isBlank()) {
+			return meta.uri();
+		}
+		return assembleUrl(wiki, title);
+	}
+
+	private static String assembleUrl(String wiki, String title) {
+		if (wiki == null || wiki.isBlank() || title == null || title.isBlank()) {
+			return null;
+		}
+		String slug = title.replace(' ', '_');
+		return "https://" + hostOf(wiki) + "/wiki/" + slug;
+	}
+
+	private static String hostOf(String wiki) {
+		if ("commonswiki".equals(wiki)) {
+			return "commons.wikimedia.org";
+		}
+		if ("wikidatawiki".equals(wiki)) {
+			return "www.wikidata.org";
+		}
+		if (wiki.endsWith("wiki") && wiki.length() > 4) {
+			return wiki.substring(0, wiki.length() - 4) + ".wikipedia.org";
+		}
+		return wiki + ".org";
 	}
 
 	private String resolveEventId() {

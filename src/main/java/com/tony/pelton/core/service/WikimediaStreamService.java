@@ -57,9 +57,12 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 		long botCount = windowStateStorePort.countBetween(botWindowKey(event), from, now);
 		long userCount = Math.max(0L, count - botCount);
+		String prefix = userCount == 0
+				? "[🤖 위키 봇 대량 작업]"
+				: "[🚨 위키피디아 속보 버스트 감지]";
 		notificationPort.send(
-				"문서=%s, 위키=%s, 최근 5분 편집=%d회, 마지막 편집자=%s, 봇=%s, 봇 편집=%d회, 사용자 편집=%d회"
-						.formatted(event.title(), event.wiki(), count, event.user(), event.bot(), botCount, userCount));
+				"%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회), 마지막 편집자=%s, 링크=%s"
+						.formatted(prefix, event.title(), event.wiki(), count, userCount, botCount, event.user(), event.url()));
 	}
 
 	private boolean tryAcquireCooldown(String key, long now) {

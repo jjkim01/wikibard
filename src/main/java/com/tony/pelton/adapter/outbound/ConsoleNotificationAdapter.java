@@ -8,7 +8,7 @@ public class ConsoleNotificationAdapter implements NotificationPort {
 
 	@Override
 	public void send(String message) {
-		System.out.println("[🚨 위키피디아 속보 버스트 감지] " + message);
+		System.out.println(message);
 	}
 
 }

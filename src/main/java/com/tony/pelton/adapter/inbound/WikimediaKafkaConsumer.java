@@ -44,7 +44,13 @@ public class WikimediaKafkaConsumer {
 		if (event.namespace() == null || event.namespace() != 0) {
 			return false;
 		}
-		return "edit".equals(event.type()) || "new".equals(event.type());
+		if (!"edit".equals(event.type()) && !"new".equals(event.type())) {
+			return false;
+		}
+		return event.wiki() != null
+				&& event.wiki().endsWith("wiki")
+				&& !event.wiki().equals("wikidatawiki")
+				&& !event.wiki().equals("commonswiki");
 	}
 
 }

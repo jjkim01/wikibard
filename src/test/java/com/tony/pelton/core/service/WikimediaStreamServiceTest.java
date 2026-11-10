@@ -28,7 +28,25 @@ class WikimediaStreamServiceTest {
 	@Test
 	void sendsOneAlertWhenTenEditsArriveWithinFiveMinutes() {
 		for (int i = 0; i < 10; i++) {
+			service.process(edit("enwiki", "Pelton", i < 5 ? "editor-a" : "editor-b", false, "edit-" + i));
+		}
+
+		assertEquals(1, notifications.messages.size());
+	}
+
+	@Test
+	void doesNotAlertWhenSingleUserEditsTenTimes() {
+		for (int i = 0; i < 10; i++) {
 			service.process(edit("enwiki", "Pelton", "editor", false, "edit-" + i));
+		}
+
+		assertTrue(notifications.messages.isEmpty());
+	}
+
+	@Test
+	void sendsOneAlertWhenTenEditsFromMultipleUsersArrive() {
+		for (int i = 0; i < 10; i++) {
+			service.process(edit("enwiki", "Pelton", i % 2 == 0 ? "editor-a" : "editor-b", false, "edit-" + i));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -46,7 +64,7 @@ class WikimediaStreamServiceTest {
 	@Test
 	void suppressesDuplicateAlertsDuringCooldown() {
 		for (int i = 0; i < 15; i++) {
-			service.process(edit("enwiki", "Pelton", "editor", false, "edit-" + i));
+			service.process(edit("enwiki", "Pelton", i % 2 == 0 ? "editor-a" : "editor-b", false, "edit-" + i));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -65,7 +83,7 @@ class WikimediaStreamServiceTest {
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
 		assertTrue(message.startsWith("[🚨 위키피디아 속보 버스트 감지]"));
-		assertTrue(message.contains("최근 5분 편집=10회 (사람 8회, 봇 2회)"));
+		assertTrue(message.contains("최근 5분 편집=10회 (사람 8회, 봇 2회, 고유 편집자 2명)"));
 		assertTrue(message.contains("마지막 편집자=축구팬"));
 		assertTrue(message.contains("링크=" + url));
 	}

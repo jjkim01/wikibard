@@ -83,7 +83,7 @@ class WikimediaStreamServiceTest {
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
 		assertTrue(message.startsWith("[🚨 위키피디아 속보 버스트 감지]"));
-		assertTrue(message.contains("최근 5분 편집=10회 (사람 8회, 봇 2회, 고유 편집자 2명)"));
+		assertTrue(message.contains("최근 5분 편집=3회 (사람 1회, 봇 2회, 고유 편집자 2명)"));
 		assertTrue(message.contains("마지막 편집자=축구팬"));
 		assertTrue(message.contains("링크=" + url));
 	}

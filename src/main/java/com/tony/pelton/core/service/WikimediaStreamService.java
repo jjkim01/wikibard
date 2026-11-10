@@ -15,7 +15,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	static final long WINDOW_MILLIS = 300_000L;
 
-	static final long BURST_THRESHOLD = 10L;
+	static final long BURST_THRESHOLD = 3L;
 
 	static final long UNIQUE_EDITOR_THRESHOLD = 2L;
 

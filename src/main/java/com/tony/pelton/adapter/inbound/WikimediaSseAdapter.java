@@ -1,0 +1,76 @@
+package com.tony.pelton.adapter.inbound;
+
+import com.tony.pelton.adapter.inbound.dto.WikimediaChangeDto;
+import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.util.retry.Retry;
+
+import java.time.Duration;
+
+@Component
+public class WikimediaSseAdapter implements CommandLineRunner {
+
+	private static final Logger log = LoggerFactory.getLogger(WikimediaSseAdapter.class);
+
+	private static final String STREAM_URL = "https://stream.wikimedia.org/v2/stream/recentchange";
+
+	private static final int MAX_IN_MEMORY_SIZE = 2 * 1024 * 1024;
+
+	private final WikimediaStreamUseCase wikimediaStreamUseCase;
+
+	private final WebClient webClient;
+
+	public WikimediaSseAdapter(
+			@Qualifier("wikimediaStreamUseCase") WikimediaStreamUseCase wikimediaStreamUseCase) {
+		this.wikimediaStreamUseCase = wikimediaStreamUseCase;
+		this.webClient = WebClient.builder()
+				.codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_SIZE))
+				.defaultHeader(HttpHeaders.USER_AGENT, "Pelton/0.0.1 (https://github.com/jjkim01/pelton)")
+				.build();
+	}
+
+	@Override
+	public void run(String... args) {
+		webClient.get()
+				.uri(STREAM_URL)
+				.accept(MediaType.TEXT_EVENT_STREAM)
+				.retrieve()
+				.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<WikimediaChangeDto>>() {
+				})
+				.retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
+						.maxBackoff(Duration.ofMinutes(1))
+						.jitter(0.5)
+						.doBeforeRetry(signal -> log.warn(
+								"Wikimedia SSE 연결이 끊겼습니다. 재연결합니다. cause={}",
+								signal.failure().toString())))
+				.filter(sse -> sse.data() != null)
+				.subscribe(
+						this::dispatch,
+						error -> log.error("Wikimedia SSE 스트림이 종료되었습니다.", error));
+	}
+
+	private void dispatch(ServerSentEvent<WikimediaChangeDto> sse) {
+		WikimediaChangeDto data = sse.data();
+		if (data == null) {
+			return;
+		}
+		try {
+			WikimediaChangeEvent event = data.toDomain();
+			wikimediaStreamUseCase.process(event);
+		}
+		catch (RuntimeException ex) {
+			log.warn("recentchange 이벤트를 건너뜁니다. title={}", data.title(), ex);
+		}
+	}
+
+}

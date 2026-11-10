@@ -1,0 +1,16 @@
+package com.tony.pelton.config;
+
+import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.service.WikimediaStreamService;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class CoreConfig {
+
+	@Bean(name = "wikimediaStreamUseCase")
+	public WikimediaStreamUseCase wikimediaStreamUseCase() {
+		return new WikimediaStreamService();
+	}
+
+}

@@ -133,12 +133,11 @@
 	<header>
 		<div>
 			<h1>펠톤 사운드스케이프</h1>
-			<p id="status">사운드를 켜면 편집이 들립니다.</p>
+			<p id="status">편집을 듣는 중</p>
 		</div>
 		<div id="pulse" class="pulse" aria-hidden="true"></div>
 		<div class="controls">
-			<button id="arm" type="button">사운드 켜기</button>
-			<button id="mute" type="button" aria-pressed="false" disabled>음소거</button>
+			<button id="mute" type="button" aria-pressed="false">음소거</button>
 			<label>볼륨 <input id="volume" type="range" min="0" max="100" value="70"></label>
 		</div>
 	</header>
@@ -199,16 +198,20 @@
 			}
 
 			async resume() {
-				if (!this.context) {
-					this.context = new AudioContext();
-					this.master = this.context.createGain();
-					this.master.connect(this.context.destination);
-					this.applyVolume();
+				try {
+					if (!this.context) {
+						this.context = new AudioContext();
+						this.master = this.context.createGain();
+						this.master.connect(this.context.destination);
+						this.applyVolume();
+					}
+					if (this.context.state !== "running") {
+						await this.context.resume();
+					}
+					this.armed = this.context.state === "running";
+				} catch (error) {
+					this.armed = false;
 				}
-				if (this.context.state !== "running") {
-					await this.context.resume();
-				}
-				this.armed = true;
 			}
 
 			setVolume(value) {
@@ -287,18 +290,12 @@
 		const feed = document.getElementById("feed");
 		const status = document.getElementById("status");
 		const pulse = document.getElementById("pulse");
-		const armButton = document.getElementById("arm");
 		const muteButton = document.getElementById("mute");
 		const volumeInput = document.getElementById("volume");
 
-		armButton.addEventListener("click", async () => {
-			await engine.resume();
-			armButton.textContent = "사운드 켜짐";
-			muteButton.disabled = false;
-			status.textContent = source.readyState === EventSource.OPEN
-				? "편집을 듣는 중"
-				: "스트림에 연결하는 중";
-		});
+		engine.resume();
+		window.addEventListener("pointerdown", () => engine.resume(), { once: true });
+		window.addEventListener("click", () => engine.resume(), { once: true });
 
 		muteButton.addEventListener("click", () => {
 			const muted = muteButton.getAttribute("aria-pressed") !== "true";
@@ -345,7 +342,7 @@
 
 		const source = new EventSource("/api/stream/events");
 		source.addEventListener("open", () => {
-			status.textContent = engine.armed ? "편집을 듣는 중" : "연결됨. 사운드를 켜면 들립니다.";
+			status.textContent = "편집을 듣는 중";
 		});
 		source.addEventListener("error", () => {
 			status.textContent = "스트림이 끊겼습니다. 다시 연결합니다.";

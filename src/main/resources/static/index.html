@@ -22,29 +22,29 @@
 
 		body {
 			margin: 0;
-			min-height: 100vh;
 			background: var(--bg);
 			color: var(--text);
-			font: 16px/1.5 "Iowan Old Style", Palatino, "Apple SD Gothic Neo", sans-serif;
+			font: 16px/1.5 "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
 		}
 
 		header {
 			display: flex;
 			align-items: center;
-			gap: 24px;
-			padding: 20px 28px;
+			gap: 20px;
+			height: 56px;
+			padding: 0 28px;
 			border-bottom: 1px solid var(--line);
 		}
 
 		h1 {
 			margin: 0;
-			font-size: 22px;
-			font-weight: 600;
-			letter-spacing: 0.04em;
+			font-size: 16px;
+			font-weight: 500;
+			letter-spacing: 0.08em;
 		}
 
-		header p {
-			margin: 2px 0 0;
+		#status {
+			margin: 0;
 			color: var(--muted);
 			font-size: 13px;
 		}
@@ -60,9 +60,9 @@
 
 		button {
 			border: 1px solid var(--line);
-			background: var(--panel);
+			background: transparent;
 			color: var(--text);
-			padding: 8px 14px;
+			padding: 6px 12px;
 			cursor: pointer;
 		}
 
@@ -80,44 +80,128 @@
 		}
 
 		.pulse {
-			width: 18px;
-			height: 18px;
+			width: 10px;
+			height: 10px;
 			border-radius: 50%;
-			border: 2px solid var(--line);
-			background: transparent;
+			border: 1px solid var(--line);
+			position: relative;
 		}
 
-		.pulse.is-bot { border-color: var(--bot); box-shadow: 0 0 0 3px rgba(138, 147, 134, 0.16); }
-		.pulse.is-edit { border-color: var(--edit); box-shadow: 0 0 0 6px rgba(215, 226, 106, 0.18); }
-		.pulse.is-local { border-color: var(--local); box-shadow: 0 0 0 8px rgba(126, 200, 195, 0.2); }
-		.pulse.is-global { border-color: var(--global); box-shadow: 0 0 0 12px rgba(226, 161, 90, 0.24); }
+		.pulse::after {
+			content: "";
+			position: absolute;
+			inset: -6px;
+			border-radius: 50%;
+			border: 1px solid transparent;
+		}
 
-		main { padding: 20px 28px 40px; }
+		.pulse.is-bot { border-color: var(--bot); }
+		.pulse.is-edit { border-color: var(--edit); }
+		.pulse.is-local { border-color: var(--local); }
+		.pulse.is-global { border-color: var(--global); }
 
-		ol {
+		.pulse.is-bot::after { border-color: rgba(138, 147, 134, 0.35); animation: ring 0.7s ease-out; }
+		.pulse.is-edit::after { border-color: rgba(215, 226, 106, 0.45); animation: ring 0.9s ease-out; }
+		.pulse.is-local::after { border-color: rgba(126, 200, 195, 0.55); animation: ring 2.4s ease-out; }
+		.pulse.is-global::after { border-color: rgba(226, 161, 90, 0.6); animation: ring 2.8s ease-out; }
+
+		.flow {
+			min-height: calc(100vh - 56px);
+			padding: 28px 32px 64px;
+		}
+
+		.flow ol, .log ol, .watch ol {
 			list-style: none;
 			margin: 0;
 			padding: 0;
-			display: flex;
-			flex-direction: column;
-			gap: 8px;
 		}
 
-		li {
+		.flow li {
 			display: grid;
-			grid-template-columns: 88px 72px 1fr;
-			gap: 12px;
-			padding: 10px 12px;
-			background: var(--panel);
-			border-left: 3px solid var(--line);
+			grid-template-columns: 76px 72px minmax(0, 1fr);
+			gap: 16px;
+			align-items: baseline;
+			padding: 12px 0;
+			border-bottom: 1px solid rgba(44, 56, 40, 0.85);
+			animation: enter 0.45s ease;
 		}
 
-		li.bot { border-left-color: #4a5248; }
-		li.edit { border-left-color: var(--edit); }
-		li.local { border-left-color: var(--local); }
-		li.global { border-left-color: var(--global); }
+		.flow li:nth-child(n + 9) { opacity: 0.62; }
+		.flow li:nth-child(n + 15) { opacity: 0.32; }
+		.flow li.bot { color: var(--bot); animation: enter 0.45s ease, bot-fade 9s ease forwards; }
+		.flow li.local { box-shadow: inset 2px 0 0 var(--local); animation: enter 0.45s ease, glow-local 2.6s ease; }
+		.flow li.global { box-shadow: inset 2px 0 0 var(--global); animation: enter 0.45s ease, glow-global 2.8s ease; }
+
+		.below {
+			display: grid;
+			grid-template-columns: minmax(0, 1.15fr) minmax(280px, 0.85fr);
+			gap: 32px;
+			padding: 28px 32px 64px;
+			border-top: 1px solid var(--line);
+		}
+
+		.below h2 {
+			margin: 0 0 16px;
+			color: var(--muted);
+			font-size: 12px;
+			font-weight: 500;
+			letter-spacing: 0.12em;
+		}
+
+		.log {
+			max-height: 70vh;
+			overflow: auto;
+		}
+
+		.log li {
+			display: grid;
+			grid-template-columns: 76px 72px minmax(0, 1fr);
+			gap: 12px;
+			padding: 7px 0;
+			color: var(--muted);
+			font-size: 13px;
+			border-bottom: 1px solid rgba(44, 56, 40, 0.55);
+		}
+
+		.log li.bot { opacity: 0.55; }
+
+		.watch li {
+			margin: 0 0 12px;
+			padding: 16px 18px 18px;
+			background: var(--panel);
+			border: 1px solid var(--line);
+		}
+
+		.watch li.local { box-shadow: inset 0 0 0 1px rgba(126, 200, 195, 0.28); }
+		.watch li.global { box-shadow: inset 0 0 0 1px rgba(226, 161, 90, 0.32); }
+		.watch li.fresh.local { animation: glow-local 2.6s ease; }
+		.watch li.fresh.global { animation: glow-global 2.8s ease; }
+
+		.eyebrow {
+			margin: 0 0 8px;
+			color: var(--muted);
+			font-size: 12px;
+			letter-spacing: 0.06em;
+		}
+
+		.watch h3 {
+			margin: 0 0 10px;
+			font-size: 18px;
+			font-weight: 500;
+			line-height: 1.35;
+		}
+
+		.summary {
+			margin: 0;
+			display: -webkit-box;
+			-webkit-line-clamp: 2;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
+			line-height: 1.6;
+		}
 
 		time, .wiki { color: var(--muted); font-size: 13px; }
+		.flow time, .flow .wiki { font-variant-numeric: tabular-nums; }
 		.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 		.bot-tag {
 			margin-right: 6px;
@@ -126,24 +210,70 @@
 			letter-spacing: 0.04em;
 		}
 
-		.empty { color: var(--muted); }
+		.empty { color: var(--muted); border: 0; }
+
+		@keyframes enter {
+			from { opacity: 0; transform: translateY(-8px); }
+			to { opacity: 1; transform: none; }
+		}
+
+		@keyframes bot-fade {
+			from { opacity: 0.7; }
+			to { opacity: 0.22; }
+		}
+
+		@keyframes ring {
+			from { transform: scale(0.6); opacity: 0.8; }
+			to { transform: scale(2.4); opacity: 0; }
+		}
+
+		@keyframes glow-local {
+			from { box-shadow: inset 2px 0 0 var(--local), 0 0 0 1px rgba(126, 200, 195, 0.45); }
+			to { box-shadow: inset 2px 0 0 rgba(126, 200, 195, 0.35); }
+		}
+
+		@keyframes glow-global {
+			from { box-shadow: inset 2px 0 0 var(--global), 0 0 0 1px rgba(226, 161, 90, 0.5); }
+			to { box-shadow: inset 2px 0 0 rgba(226, 161, 90, 0.35); }
+		}
+
+		@media (max-width: 800px) {
+			header, .flow, .below { padding-left: 16px; padding-right: 16px; }
+			.below { grid-template-columns: 1fr; }
+			.flow li, .log li { grid-template-columns: 68px minmax(0, 1fr); }
+			.flow .wiki, .log .wiki { display: none; }
+		}
+
+		@media (prefers-reduced-motion: reduce) {
+			.flow li, .pulse::after, .watch li.fresh { animation: none; }
+		}
 	</style>
 </head>
 <body>
 	<header>
-		<div>
-			<h1>펠톤 사운드스케이프</h1>
-			<p id="status">편집을 듣는 중</p>
-		</div>
+		<h1>펠톤</h1>
+		<p id="status">편집을 듣는 중</p>
 		<div id="pulse" class="pulse" aria-hidden="true"></div>
 		<div class="controls">
 			<button id="mute" type="button" aria-pressed="false">음소거</button>
 			<label>볼륨 <input id="volume" type="range" min="0" max="100" value="70"></label>
 		</div>
 	</header>
-	<main>
-		<ol id="feed"><li class="empty">아직 수신한 편집이 없습니다.</li></ol>
-	</main>
+	<section class="flow" aria-label="지금 흐르는 편집">
+		<ol id="feed"><li class="empty">아직 흐르는 편집이 없습니다.</li></ol>
+	</section>
+	<section class="below">
+		<div>
+			<h2>지나간 기록</h2>
+			<div class="log">
+				<ol id="log"><li class="empty">아직 기록이 없습니다.</li></ol>
+			</div>
+		</div>
+		<div class="watch">
+			<h2>관찰</h2>
+			<ol id="signals"><li class="empty">살펴볼 신호가 없습니다.</li></ol>
+		</div>
+	</section>
 	<script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.4/howler.min.js"></script>
 	<script>
 		const SOUNDSCAPE = {
@@ -280,6 +410,8 @@
 
 		const engine = new SoundEngine(SOUNDSCAPE);
 		const feed = document.getElementById("feed");
+		const log = document.getElementById("log");
+		const signals = document.getElementById("signals");
 		const status = document.getElementById("status");
 		const pulse = document.getElementById("pulse");
 		const muteButton = document.getElementById("mute");
@@ -301,18 +433,34 @@
 		});
 
 		function showPulse(kind) {
-			pulse.className = "pulse is-" + kind;
+			pulse.className = "pulse";
+			window.requestAnimationFrame(() => {
+				pulse.className = "pulse is-" + kind;
+			});
 		}
 
-		function addFeedItem(kind, wiki, title, detail, bot) {
-			const empty = feed.querySelector(".empty");
+		function clock() {
+			return new Date().toLocaleTimeString("ko-KR", { hour12: false });
+		}
+
+		function clearEmpty(list) {
+			const empty = list.querySelector(".empty");
 			if (empty) {
 				empty.remove();
 			}
+		}
+
+		function trim(list, limit) {
+			while (list.children.length > limit) {
+				list.lastElementChild.remove();
+			}
+		}
+
+		function row(kind, wiki, text, bot) {
 			const item = document.createElement("li");
 			item.className = kind;
 			const time = document.createElement("time");
-			time.textContent = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+			time.textContent = clock();
 			const wikiCell = document.createElement("span");
 			wikiCell.className = "wiki";
 			wikiCell.textContent = wiki || "";
@@ -324,12 +472,53 @@
 				tag.textContent = "[봇]";
 				titleCell.append(tag);
 			}
-			titleCell.append(detail ? title + " · " + detail : title);
+			titleCell.append(text);
 			item.append(time, wikiCell, titleCell);
-			feed.prepend(item);
-			while (feed.children.length > 40) {
-				feed.lastElementChild.remove();
+			return item;
+		}
+
+		function addFeedItem(kind, wiki, title, detail, bot) {
+			clearEmpty(feed);
+			clearEmpty(log);
+			const text = detail ? title + " · " + detail : title;
+			feed.prepend(row(kind, wiki, text, bot));
+			log.prepend(row(kind, wiki, text, bot));
+			trim(feed, 18);
+			trim(log, 80);
+		}
+
+		function watchNote(data) {
+			if (typeof data.summary === "string" && data.summary.trim()) {
+				return data.summary.trim();
 			}
+			const message = data.message || "";
+			const count = message.match(/최근 5분 편집=(\d+)회/);
+			const people = message.match(/사람 (\d+)회/);
+			const editors = message.match(/고유 편집자 (\d+)명/);
+			const langs = message.match(/참여 언어 (\d+)개/);
+			if (!count) {
+				return message;
+			}
+			return "최근 5분 " + count[1] + "회 · 사람 " + (people ? people[1] : "0")
+				+ " · 고유 편집자 " + (editors ? editors[1] : "0")
+				+ " · 언어 " + (langs ? langs[1] : "1");
+		}
+
+		function addSignal(kind, wiki, title, note) {
+			clearEmpty(signals);
+			const item = document.createElement("li");
+			item.className = kind + " fresh";
+			const eyebrow = document.createElement("p");
+			eyebrow.className = "eyebrow";
+			eyebrow.textContent = (kind === "global" ? "여러 언어" : "한 언어") + (wiki ? " · " + wiki : "");
+			const heading = document.createElement("h3");
+			heading.textContent = title || "";
+			const summary = document.createElement("p");
+			summary.className = "summary";
+			summary.textContent = note;
+			item.append(eyebrow, heading, summary);
+			signals.prepend(item);
+			trim(signals, 8);
 		}
 
 		const source = new EventSource("/api/stream/events");
@@ -353,8 +542,10 @@
 		source.addEventListener("burst", (event) => {
 			const data = JSON.parse(event.data);
 			const global = data.level === "global";
-			addFeedItem(global ? "global" : "local", data.wiki, data.title, global ? "글로벌 속보" : "속보");
-			showPulse(global ? "global" : "local");
+			const kind = global ? "global" : "local";
+			addFeedItem(kind, data.wiki, data.title, global ? "여러 언어" : "한 언어", false);
+			addSignal(kind, data.wiki, data.title, watchNote(data));
+			showPulse(kind);
 			if (global) {
 				engine.playGlobalBurst();
 			} else {

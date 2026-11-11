@@ -102,13 +102,12 @@ class WikimediaStreamServiceTest {
 	}
 
 	@Test
-	void sendsBotAlertWhenOnlyBotsEdit() {
+	void doesNotAlertWhenOnlyBotsEdit() {
 		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-1"));
 		service.process(edit("enwiki", "Pelton", "bot-b", true, "bot-2"));
 		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-3"));
 
-		assertEquals(1, notifications.messages.size());
-		assertTrue(notifications.messages.get(0).startsWith("[🤖 위키 봇 작업]"));
+		assertTrue(notifications.messages.isEmpty());
 	}
 
 	private static WikimediaChangeEvent edit(String wiki, String title, String user, boolean bot, String eventId) {

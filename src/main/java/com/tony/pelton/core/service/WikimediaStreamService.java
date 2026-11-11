@@ -9,7 +9,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
- * 여러 언어판이 같은 제목을 고치면 글로벌 속보로 구분하고, 임계값 이후 5분은 재알림을 막는다.
+ * 여러 언어판이 같은 제목을 고치면 글로벌 속보로 구분하고, 사람 편집이 없는 봇 작업은 알리지 않는다.
+ * 임계값 이후 5분은 재알림을 막는다.
  */
 public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
@@ -61,22 +62,22 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		if (uniqueUsers < UNIQUE_EDITOR_THRESHOLD) {
 			return;
 		}
+		long botCount = windowStateStorePort.countBetween(botWindowKey(event), from, now);
+		long userCount = Math.max(0L, count - botCount);
+		if (userCount == 0) {
+			return;
+		}
 		if (!tryAcquireCooldown(key, now)) {
 			return;
 		}
 
-		long botCount = windowStateStorePort.countBetween(botWindowKey(event), from, now);
-		long userCount = Math.max(0L, count - botCount);
 		long activeWikis = windowStateStorePort.countBetween(globalKey, from, now);
 		notificationPort.send(
 				"%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
-						.formatted(prefixOf(userCount, activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url()));
+						.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url()));
 	}
 
-	private static String prefixOf(long userCount, long activeWikis) {
-		if (userCount == 0) {
-			return "[🤖 위키 봇 작업]";
-		}
+	private static String prefixOf(long activeWikis) {
 		if (activeWikis >= 2) {
 			return "[🚨 위키 글로벌 속보]";
 		}

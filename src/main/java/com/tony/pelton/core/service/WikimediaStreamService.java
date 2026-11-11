@@ -7,7 +7,10 @@ import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
 
 /**
  * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
@@ -30,19 +33,37 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final ArticleSummaryPort articleSummaryPort;
 
+	private final Executor executor;
+
 	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
 
 	public WikimediaStreamService(WindowStateStorePort windowStateStorePort, NotificationPort notificationPort) {
-		this(windowStateStorePort, notificationPort, (wiki, title, editCount, recentComments, cumulativeDiffText) -> "");
+		this(windowStateStorePort, notificationPort, (wiki, title, editCount, recentComments, cumulativeDiffText) -> "", ForkJoinPool.commonPool());
+	}
+
+	public WikimediaStreamService(
+			WindowStateStorePort windowStateStorePort,
+			NotificationPort notificationPort,
+			Executor executor) {
+		this(windowStateStorePort, notificationPort, (wiki, title, editCount, recentComments, cumulativeDiffText) -> "", executor);
 	}
 
 	public WikimediaStreamService(
 			WindowStateStorePort windowStateStorePort,
 			NotificationPort notificationPort,
 			ArticleSummaryPort articleSummaryPort) {
+		this(windowStateStorePort, notificationPort, articleSummaryPort, ForkJoinPool.commonPool());
+	}
+
+	public WikimediaStreamService(
+			WindowStateStorePort windowStateStorePort,
+			NotificationPort notificationPort,
+			ArticleSummaryPort articleSummaryPort,
+			Executor executor) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.notificationPort = notificationPort;
 		this.articleSummaryPort = articleSummaryPort;
+		this.executor = executor;
 	}
 
 	@Override
@@ -86,10 +107,12 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		long activeWikis = windowStateStorePort.countBetween(globalKey, from, now);
 		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d · 언어 %d"
 				.formatted(count, userCount, uniqueUsers, activeWikis);
-		notificationPort.send(
-				"%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
-						.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url()),
-				summaryOrStats(event, count, stats));
+		CompletableFuture.runAsync(() -> {
+			String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
+					.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
+			String summary = summaryOrStats(event, count, stats);
+			notificationPort.send(message, summary);
+		}, executor);
 	}
 
 	private String summaryOrStats(WikimediaChangeEvent event, long count, String stats) {

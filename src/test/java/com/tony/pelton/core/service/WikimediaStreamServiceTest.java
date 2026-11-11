@@ -22,7 +22,7 @@ class WikimediaStreamServiceTest {
 	@BeforeEach
 	void setUp() {
 		notifications = new RecordingNotificationPort();
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications);
+		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications, Runnable::run);
 	}
 
 	@Test
@@ -122,7 +122,8 @@ class WikimediaStreamServiceTest {
 				(wiki, title, editCount, recentComments, cumulativeDiffText) -> {
 					counts.add(editCount);
 					return "";
-				});
+				},
+				Runnable::run);
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
@@ -148,7 +149,8 @@ class WikimediaStreamServiceTest {
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
 				recording,
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말");
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				Runnable::run);
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));

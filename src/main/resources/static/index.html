@@ -2,6 +2,35 @@
 <html lang="ko">
 <head>
 	<meta charset="utf-8">
+	<script>
+		(function () {
+			var Context = window.AudioContext || window.webkitAudioContext;
+			if (!Context) {
+				return;
+			}
+			var context = new Context();
+			window.__peltonAudio = context;
+			function prime() {
+				try {
+					var buffer = context.createBuffer(1, 1, context.sampleRate);
+					var source = context.createBufferSource();
+					source.buffer = buffer;
+					source.connect(context.destination);
+					source.start(0);
+				} catch (error) {
+					// 무음 버퍼는 잠금 해제용이다. 실패해도 재생 시도는 계속한다.
+				}
+				var pending = context.resume();
+				if (pending && typeof pending.catch === "function") {
+					pending.catch(function () {});
+				}
+			}
+			prime();
+			["pointerdown", "keydown", "touchstart"].forEach(function (type) {
+				window.addEventListener(type, prime, true);
+			});
+		})();
+	</script>
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<title>펠톤 사운드스케이프</title>
 	<style>
@@ -106,31 +135,23 @@
 		.pulse.is-global::after { border-color: rgba(226, 161, 90, 0.6); animation: ring 2.8s ease-out; }
 
 		.flow {
-			min-height: calc(100vh - 56px);
-			padding: 28px 32px 64px;
+			position: relative;
+			height: calc(100vh - 56px);
+			min-height: 520px;
+			overflow: hidden;
 		}
 
-		.flow ol, .log ol, .watch ol {
+		#race {
+			display: block;
+			width: 100%;
+			height: 100%;
+		}
+
+		.log ol, .watch ol {
 			list-style: none;
 			margin: 0;
 			padding: 0;
 		}
-
-		.flow li {
-			display: grid;
-			grid-template-columns: 76px 72px minmax(0, 1fr);
-			gap: 16px;
-			align-items: baseline;
-			padding: 12px 0;
-			border-bottom: 1px solid rgba(44, 56, 40, 0.85);
-			animation: enter 0.45s ease;
-		}
-
-		.flow li:nth-child(n + 9) { opacity: 0.62; }
-		.flow li:nth-child(n + 15) { opacity: 0.32; }
-		.flow li.bot { color: var(--bot); animation: enter 0.45s ease, bot-fade 9s ease forwards; }
-		.flow li.local { box-shadow: inset 2px 0 0 var(--local); animation: enter 0.45s ease, glow-local 2.6s ease; }
-		.flow li.global { box-shadow: inset 2px 0 0 var(--global); animation: enter 0.45s ease, glow-global 2.8s ease; }
 
 		.below {
 			display: grid;
@@ -200,8 +221,7 @@
 			line-height: 1.6;
 		}
 
-		time, .wiki { color: var(--muted); font-size: 13px; }
-		.flow time, .flow .wiki { font-variant-numeric: tabular-nums; }
+		time, .wiki { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 		.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 		.bot-tag {
 			margin-right: 6px;
@@ -211,16 +231,6 @@
 		}
 
 		.empty { color: var(--muted); border: 0; }
-
-		@keyframes enter {
-			from { opacity: 0; transform: translateY(-8px); }
-			to { opacity: 1; transform: none; }
-		}
-
-		@keyframes bot-fade {
-			from { opacity: 0.7; }
-			to { opacity: 0.22; }
-		}
 
 		@keyframes ring {
 			from { transform: scale(0.6); opacity: 0.8; }
@@ -238,14 +248,14 @@
 		}
 
 		@media (max-width: 800px) {
-			header, .flow, .below { padding-left: 16px; padding-right: 16px; }
+			header, .below { padding-left: 16px; padding-right: 16px; }
 			.below { grid-template-columns: 1fr; }
-			.flow li, .log li { grid-template-columns: 68px minmax(0, 1fr); }
-			.flow .wiki, .log .wiki { display: none; }
+			.log li { grid-template-columns: 68px minmax(0, 1fr); }
+			.log .wiki { display: none; }
 		}
 
 		@media (prefers-reduced-motion: reduce) {
-			.flow li, .pulse::after, .watch li.fresh { animation: none; }
+			.pulse::after, .watch li.fresh { animation: none; }
 		}
 	</style>
 </head>
@@ -260,7 +270,7 @@
 		</div>
 	</header>
 	<section class="flow" aria-label="지금 흐르는 편집">
-		<ol id="feed"><li class="empty">아직 흐르는 편집이 없습니다.</li></ol>
+		<canvas id="race"></canvas>
 	</section>
 	<section class="below">
 		<div>
@@ -320,13 +330,33 @@
 			}
 
 			async resume() {
-				try {
-					if (Howler.ctx && Howler.ctx.state !== "running") {
-						await Howler.ctx.resume();
-					}
-				} catch (error) {
-					// 브라우저가 자동재생을 막으면 다음 클릭에서 다시 연다.
+				const context = Howler.ctx;
+				if (!context || this.audioOpen) {
+					return;
 				}
+				if (context.state !== "running") {
+					if (this.opening) {
+						return;
+					}
+					this.opening = true;
+					try {
+						await context.resume();
+					} catch (error) {
+						this.opening = false;
+						return;
+					}
+					this.opening = false;
+				}
+				if (context.state !== "running" || this.audioOpen) {
+					return;
+				}
+				this.audioOpen = true;
+				Howler.state = "running";
+				Howler._audioUnlocked = true;
+				(Howler._howls || []).forEach((howl) => {
+					howl._playLock = false;
+					howl._emit("resume");
+				});
 			}
 
 			setVolume(value) {
@@ -408,8 +438,41 @@
 			}
 		}
 
+		function adoptAudioContext() {
+			Howler.autoUnlock = false;
+			Howler.autoSuspend = false;
+			if (Howler._suspendTimer) {
+				clearTimeout(Howler._suspendTimer);
+				Howler._suspendTimer = null;
+			}
+			const early = window.__peltonAudio;
+			if (!early) {
+				return;
+			}
+			if (Howler.ctx && Howler.ctx !== early) {
+				const orphan = Howler.ctx;
+				Howler.ctx = early;
+				orphan.close().catch(() => {});
+			} else if (!Howler.ctx) {
+				Howler.ctx = early;
+			}
+			Howler.usingWebAudio = true;
+			Howler.state = early.state || "suspended";
+			if (Howler.masterGain) {
+				try {
+					Howler.masterGain.disconnect();
+				} catch (error) {
+					// 이전 출력 노드는 더 이상 쓰지 않는다.
+				}
+			}
+			const level = typeof Howler._volume === "number" ? Howler._volume : 1;
+			Howler.masterGain = early.createGain();
+			Howler.masterGain.gain.setValueAtTime(Howler._muted ? 0 : level, early.currentTime);
+			Howler.masterGain.connect(early.destination);
+		}
+
+		adoptAudioContext();
 		const engine = new SoundEngine(SOUNDSCAPE);
-		const feed = document.getElementById("feed");
 		const log = document.getElementById("log");
 		const signals = document.getElementById("signals");
 		const status = document.getElementById("status");
@@ -417,9 +480,14 @@
 		const muteButton = document.getElementById("mute");
 		const volumeInput = document.getElementById("volume");
 
-		engine.resume();
-		window.addEventListener("pointerdown", () => engine.resume(), { once: true });
-		window.addEventListener("click", () => engine.resume(), { once: true });
+		const openAudio = () => engine.resume();
+		openAudio();
+		if (Howler.ctx) {
+			Howler.ctx.addEventListener("statechange", openAudio);
+		}
+		["pointerdown", "keydown", "touchstart"].forEach((type) => {
+			window.addEventListener(type, openAudio, true);
+		});
 
 		muteButton.addEventListener("click", () => {
 			const muted = muteButton.getAttribute("aria-pressed") !== "true";
@@ -431,6 +499,279 @@
 		volumeInput.addEventListener("input", () => {
 			engine.setVolume(Number(volumeInput.value) / 100);
 		});
+
+		class WaterRace {
+			constructor(canvas) {
+				this.canvas = canvas;
+				this.ctx = canvas.getContext("2d");
+				this.drops = [];
+				this.width = 0;
+				this.height = 0;
+				this.time = 0;
+				this.pointerX = -1;
+				this.pointerY = -1;
+				this.last = performance.now();
+				this.reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+				this.ink = {
+					bot: "138,147,134",
+					edit: "215,226,106",
+					local: "126,200,195",
+					global: "226,161,90"
+				};
+				this.resize();
+				window.addEventListener("resize", () => this.resize());
+				this.hover = null;
+				const track = (event) => {
+					const point = this.eventPoint(event);
+					this.pointerX = point.x;
+					this.pointerY = point.y;
+				};
+				this.canvas.addEventListener("mousemove", track);
+				this.canvas.addEventListener("pointermove", track);
+				this.canvas.addEventListener("mouseleave", () => {
+					this.pointerX = -1;
+					this.pointerY = -1;
+					this.hover = null;
+					this.canvas.style.cursor = "default";
+				});
+				this.canvas.addEventListener("click", (event) => {
+					const drop = this.dropAt(this.eventPoint(event));
+					if (!drop) {
+						return;
+					}
+					this.select(drop);
+				});
+				requestAnimationFrame((now) => this.frame(now));
+			}
+
+			eventPoint(event) {
+				const rect = this.canvas.getBoundingClientRect();
+				return {
+					x: event.clientX - rect.left,
+					y: event.clientY - rect.top
+				};
+			}
+
+			select(drop) {
+				drop.selected = true;
+			}
+
+			resize() {
+				const rect = this.canvas.getBoundingClientRect();
+				const dpr = Math.min(window.devicePixelRatio || 1, 2);
+				this.width = rect.width;
+				this.height = rect.height;
+				this.canvas.width = Math.max(1, Math.round(this.width * dpr));
+				this.canvas.height = Math.max(1, Math.round(this.height * dpr));
+				this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			}
+
+			spawn(kind, wiki, title, user) {
+				if (kind === "bot") {
+					const bots = this.drops.filter((drop) => drop.kind === "bot");
+					while (bots.length >= 28) {
+						const oldest = bots.shift();
+						const index = this.drops.indexOf(oldest);
+						if (index >= 0) {
+							this.drops.splice(index, 1);
+						}
+						if (this.hover === oldest) {
+							this.hover = null;
+						}
+					}
+				}
+				while (this.drops.length >= 140) {
+					const oldest = this.drops.shift();
+					if (this.hover === oldest) {
+						this.hover = null;
+					}
+				}
+				const yRatio = this.lane(wiki);
+				const label = kind === "bot"
+					? this.shorten(user || "", 28)
+					: this.shorten(title, kind === "edit" ? 36 : 28);
+				this.drops.push({
+					kind: kind,
+					wiki: wiki || "",
+					title: label,
+					mark: "",
+					yRatio: yRatio,
+					progress: 0,
+					speed: kind === "bot" ? 0.1 : kind === "edit" ? 0.09 : 0.055,
+					born: performance.now()
+				});
+			}
+
+			shorten(title, limit) {
+				const text = title || "";
+				return text.length > limit ? text.slice(0, limit - 1) + "…" : text;
+			}
+
+			lane(wiki) {
+				const text = wiki || "";
+				let hash = 0;
+				for (let i = 0; i < text.length; i += 1) {
+					hash = Math.imul(hash, 31) + text.charCodeAt(i);
+				}
+				const slot = Math.abs(hash) % 14;
+				const jitter = (Math.random() - 0.5) * 0.045;
+				return Math.min(0.94, Math.max(0.06, 0.06 + ((slot + 0.5) / 14) * 0.88 + jitter));
+			}
+
+			frame(now) {
+				const dt = Math.min(0.05, (now - this.last) / 1000);
+				this.last = now;
+				this.time += dt;
+				this.draw(this.reduced ? dt * 0.35 : dt);
+				requestAnimationFrame((next) => this.frame(next));
+			}
+
+			draw(dt) {
+				const ctx = this.ctx;
+				ctx.clearRect(0, 0, this.width, this.height);
+				this.drawCurrent(ctx);
+				this.drawDrops(ctx, dt);
+			}
+
+			drawCurrent(ctx) {
+				for (let line = 0; line < 16; line += 1) {
+					const y = ((line + 0.5) / 16) * this.height;
+					const speed = 28 + (line % 4) * 18;
+					const shift = (this.time * speed + line * 97) % (this.width + 160) - 80;
+					ctx.strokeStyle = "rgba(142, 160, 138, 0.13)";
+					ctx.lineWidth = 1;
+					ctx.beginPath();
+					ctx.moveTo(shift, y);
+					ctx.lineTo(shift + 90, y);
+					ctx.stroke();
+				}
+			}
+
+			place(drop) {
+				const x = -12 + drop.progress * (this.width + 36);
+				const y = drop.yRatio * this.height;
+				const base = drop.kind === "bot" ? 8 : drop.kind === "edit" ? 11 : drop.kind === "local" ? 30 : 48;
+				const radius = drop.hovered ? base * 1.28 : base;
+				const edge = drop.progress < 0.05 ? drop.progress / 0.05 : drop.progress > 0.96 ? (1 - drop.progress) / 0.04 : 1;
+				const alpha = Math.max(0, edge);
+				return { x: x, y: y, radius: radius, base: base, alpha: alpha };
+			}
+
+			labelBox(drop, spot) {
+				if (!drop.title) {
+					return null;
+				}
+				const size = drop.kind === "bot" ? 14 : drop.kind === "edit" ? 16 : 18;
+				this.ctx.font = "500 " + size + "px Apple SD Gothic Neo, Noto Sans KR, sans-serif";
+				const markWidth = drop.mark ? this.ctx.measureText(drop.mark).width + 8 : 0;
+				const width = markWidth + this.ctx.measureText(drop.title).width + 16;
+				const height = size + 10;
+				const left = spot.x + spot.radius + 8;
+				if (left >= this.width) {
+					return null;
+				}
+				return { left: left, top: spot.y - height / 2, width: width, height: height, size: size, markWidth: markWidth };
+			}
+
+			hits(drop, spot, point) {
+				const dx = point.x - spot.x;
+				const dy = point.y - spot.y;
+				return dx * dx + dy * dy <= (spot.radius + 6) * (spot.radius + 6);
+			}
+
+			covers(drop, point) {
+				const was = drop.hovered;
+				drop.hovered = true;
+				const hit = this.hits(drop, this.place(drop), point);
+				drop.hovered = was;
+				return hit;
+			}
+
+			dropAt(point) {
+				for (let i = this.drops.length - 1; i >= 0; i -= 1) {
+					const drop = this.drops[i];
+					if (this.hits(drop, this.place(drop), point)) {
+						return drop;
+					}
+				}
+				return null;
+			}
+
+			drawDrops(ctx, dt) {
+				const pointer = { x: this.pointerX, y: this.pointerY };
+				let hovered = null;
+				if (pointer.x >= 0) {
+					if (this.hover && this.drops.includes(this.hover) && this.covers(this.hover, pointer)) {
+						hovered = this.hover;
+					} else {
+						hovered = this.dropAt(pointer);
+					}
+				}
+				this.hover = hovered;
+				this.drops.forEach((drop) => {
+					drop.hovered = drop === hovered;
+				});
+				this.canvas.style.cursor = hovered ? "pointer" : "default";
+				for (let i = this.drops.length - 1; i >= 0; i -= 1) {
+					const drop = this.drops[i];
+					if (!drop.hovered) {
+						drop.progress += drop.speed * dt;
+					}
+					if (drop.progress >= 1) {
+						this.drops.splice(i, 1);
+						continue;
+					}
+					const spot = this.place(drop);
+					this.drawWave(ctx, drop, spot);
+					ctx.beginPath();
+					ctx.fillStyle = "rgba(" + this.ink[drop.kind] + ", " + spot.alpha + ")";
+					ctx.arc(spot.x, spot.y, spot.radius, 0, Math.PI * 2);
+					ctx.fill();
+					const box = this.labelBox(drop, spot);
+					if (!box) {
+						continue;
+					}
+					ctx.fillStyle = "rgba(16, 20, 15, " + (0.78 * spot.alpha) + ")";
+					ctx.beginPath();
+					ctx.roundRect(box.left, box.top, box.width, box.height, 6);
+					ctx.fill();
+					ctx.font = "500 " + box.size + "px Apple SD Gothic Neo, Noto Sans KR, sans-serif";
+					ctx.textBaseline = "middle";
+					let textX = box.left + 8;
+					if (drop.mark) {
+						ctx.fillStyle = "rgba(176, 186, 168, " + spot.alpha + ")";
+						ctx.fillText(drop.mark, textX, spot.y);
+						textX += box.markWidth;
+					}
+					ctx.fillStyle = "rgba(230, 239, 226, " + spot.alpha + ")";
+					ctx.fillText(drop.title, textX, spot.y);
+				}
+			}
+
+			drawWave(ctx, drop, spot) {
+				const span = Math.min(this.width, this.height);
+				const life = drop.kind === "bot" ? 0.14 : drop.kind === "edit" ? 0.22 : 1;
+				if (life < 1 && drop.progress >= life) {
+					return;
+				}
+				const grow = life < 1 ? drop.progress / life : drop.progress;
+				const fade = life < 1 ? (grow < 0.7 ? 1 : (1 - grow) / 0.3) : 1;
+				const reach = span * (drop.kind === "global" ? 0.55 : drop.kind === "local" ? 0.4 : drop.kind === "edit" ? 0.16 : 0.08);
+				const outer = spot.base + 8 + grow * reach;
+				const alpha = spot.alpha * fade * (drop.kind === "bot" ? 0.28 : drop.kind === "edit" ? 0.4 : 0.55);
+				ctx.lineWidth = drop.kind === "global" ? 2.6 : drop.kind === "local" ? 2.1 : drop.kind === "edit" ? 1.3 : 1.1;
+				ctx.strokeStyle = "rgba(" + this.ink[drop.kind] + ", " + alpha + ")";
+				ctx.beginPath();
+				ctx.arc(spot.x, spot.y, outer, 0, Math.PI * 2);
+				ctx.stroke();
+				ctx.strokeStyle = "rgba(" + this.ink[drop.kind] + ", " + (alpha * 0.65) + ")";
+				ctx.beginPath();
+				ctx.arc(spot.x, spot.y, Math.max(spot.base + 6, outer * 0.58), 0, Math.PI * 2);
+				ctx.stroke();
+			}
+		}
+
+		const race = new WaterRace(document.getElementById("race"));
 
 		function showPulse(kind) {
 			pulse.className = "pulse";
@@ -478,13 +819,11 @@
 		}
 
 		function addFeedItem(kind, wiki, title, detail, bot) {
-			clearEmpty(feed);
 			clearEmpty(log);
 			const text = detail ? title + " · " + detail : title;
-			feed.prepend(row(kind, wiki, text, bot));
 			log.prepend(row(kind, wiki, text, bot));
-			trim(feed, 18);
 			trim(log, 80);
+			race.spawn(kind, wiki, title, bot ? detail : "");
 		}
 
 		function watchNote(data) {

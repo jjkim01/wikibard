@@ -131,4 +131,15 @@ src/main/resources/static
 ```
 
 ---
+
+## 7. 크레딧 및 참고 (Credits)
+
+사운드스케이프의 첼레스타, 클라비코드, 오케스트라 현악 스웰 샘플(`src/main/resources/static/sounds/`)은 아래 작품을 그대로 사용합니다. 고지 전문은 같은 디렉터리의 `LICENSE`에 있습니다.
+
+- **Listen to Wikipedia** (BSD 3-Clause). Copyright (c) 2013, Stephen LaPorte and Mahmoud Hashemi. https://github.com/hatnote/listen-to-wikipedia
+- **BitListen** (Listen to Bitcoin, MIT). Copyright (c) 2013 Maximillian Laumeister. https://github.com/MaxLaumeister/Listen-To-Bitcoin
+
+기여자 이름으로 펠톤을 홍보하거나 보증을 암시하지 않습니다.
+
+---
 *작성자: jjkim01*

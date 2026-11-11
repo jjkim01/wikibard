@@ -7,4 +7,12 @@ public interface NotificationPort {
 
 	void send(String message);
 
+	/**
+	 * 속보 문구와 함께 관찰 카드에 올릴 요약을 보낸다.
+	 * 요약이 비어 있으면 구현은 통계 문구만 전달하면 된다.
+	 */
+	default void send(String message, String summary) {
+		send(message);
+	}
+
 }

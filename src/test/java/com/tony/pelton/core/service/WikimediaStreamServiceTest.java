@@ -102,6 +102,62 @@ class WikimediaStreamServiceTest {
 	}
 
 	@Test
+	void summarizesWithTheFiveMinuteEditCountAndFallsBackToStats() {
+		List<Long> counts = new ArrayList<>();
+		List<String> summaries = new ArrayList<>();
+		NotificationPort recording = new NotificationPort() {
+			@Override
+			public void send(String message) {
+				summaries.add(null);
+			}
+
+			@Override
+			public void send(String message, String summary) {
+				summaries.add(summary);
+			}
+		};
+		WikimediaStreamService summarizing = new WikimediaStreamService(
+				new InMemoryWindowStateAdapter(),
+				recording,
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> {
+					counts.add(editCount);
+					return "";
+				});
+
+		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(List.of(3L), counts);
+		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", summaries.get(0));
+	}
+
+	@Test
+	void sendsModelSummaryWhenThePortReturnsTwoLines() {
+		List<String> summaries = new ArrayList<>();
+		NotificationPort recording = new NotificationPort() {
+			@Override
+			public void send(String message) {
+			}
+
+			@Override
+			public void send(String message, String summary) {
+				summaries.add(summary);
+			}
+		};
+		WikimediaStreamService summarizing = new WikimediaStreamService(
+				new InMemoryWindowStateAdapter(),
+				recording,
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말");
+
+		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(List.of("원인\n전말"), summaries);
+	}
+
+	@Test
 	void doesNotAlertWhenOnlyBotsEdit() {
 		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-1"));
 		service.process(edit("enwiki", "Pelton", "bot-b", true, "bot-2"));

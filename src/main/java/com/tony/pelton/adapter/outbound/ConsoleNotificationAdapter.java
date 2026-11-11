@@ -19,12 +19,18 @@ public class ConsoleNotificationAdapter implements NotificationPort {
 
 	@Override
 	public void send(String message) {
+		send(message, null);
+	}
+
+	@Override
+	public void send(String message, String summary) {
 		System.out.println(message);
 		String level = levelOf(message);
 		if (level == null) {
 			return;
 		}
-		soundscapeSseBroadcaster.broadcastBurst(level, field(message, "문서="), field(message, "위키="), message);
+		String note = summary == null || summary.isBlank() ? null : summary.strip();
+		soundscapeSseBroadcaster.broadcastBurst(level, field(message, "문서="), field(message, "위키="), message, note);
 	}
 
 	private static String levelOf(String message) {

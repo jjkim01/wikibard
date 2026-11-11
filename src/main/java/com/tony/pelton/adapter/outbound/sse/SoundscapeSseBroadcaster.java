@@ -40,7 +40,11 @@ public class SoundscapeSseBroadcaster {
 	}
 
 	public void broadcastBurst(String level, String title, String wiki, String message) {
-		send("burst", new BurstPayload(level, title, wiki, message));
+		broadcastBurst(level, title, wiki, message, null);
+	}
+
+	public void broadcastBurst(String level, String title, String wiki, String message, String summary) {
+		send("burst", new BurstPayload(level, title, wiki, message, summary));
 	}
 
 	private void send(String eventName, Object payload) {
@@ -77,7 +81,7 @@ public class SoundscapeSseBroadcaster {
 	private record EditPayload(String wiki, String title, String user, boolean bot) {
 	}
 
-	private record BurstPayload(String level, String title, String wiki, String message) {
+	private record BurstPayload(String level, String title, String wiki, String message, String summary) {
 	}
 
 }

@@ -1,0 +1,121 @@
+package com.tony.pelton.adapter.outbound.ai;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.springframework.web.reactive.function.client.WebClient;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SpringAiSummaryAdapterTest {
+
+	private final JsonMapper json = JsonMapper.builder().build();
+
+	@Test
+	void returnsEmptyWhenApiKeyIsMissing() {
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(null, "", WebClient.builder().build());
+
+		assertEquals("", adapter.summarize("enwiki", "Pelton", 3, List.of("주석"), "본문"));
+	}
+
+	@Test
+	void readsLatestRevisionAndParentOfTheOldest() {
+		String body = """
+				{"query":{"pages":[{"revisions":[
+				  {"revid":30,"parentid":20,"comment":"최신 수정"},
+				  {"revid":20,"parentid":10,"comment":"중간"},
+				  {"revid":10,"parentid":5,"comment":"가장 오래된"}
+				]}]}}
+				""";
+
+		SpringAiSummaryAdapter.RevisionWindow window = SpringAiSummaryAdapter.parseRevisions(json.readTree(body));
+
+		assertEquals(30L, window.latestRevId());
+		assertEquals(5L, window.baseRevId());
+		assertEquals(List.of("가장 오래된", "중간", "최신 수정"), window.comments());
+	}
+
+	@Test
+	void keepsAddedLinesAndCutsAtFiveHundredCharacters() {
+		String html = "<td class=\"diff-addedline\"><div>새 <b>문장</b></div></td>"
+				+ "<td class=\"diff-addedline\"><div>" + "가".repeat(600) + "</div></td>";
+
+		String text = SpringAiSummaryAdapter.plainAddedLines(html);
+
+		assertTrue(text.startsWith("새 문장 가"));
+		assertEquals(500, text.length());
+	}
+
+	@Test
+	void keepsTwoLinesFromTheModel() {
+		assertEquals("첫째\n둘째", SpringAiSummaryAdapter.twoLines("첫째\n\n둘째\n셋째"));
+	}
+
+	@Test
+	void capsRevisionLimitAtFifty() {
+		assertEquals(3, SpringAiSummaryAdapter.revisionLimit(3));
+		assertEquals(50, SpringAiSummaryAdapter.revisionLimit(80));
+	}
+
+	@Test
+	void loadsCumulativeDiffWithTheRequiredUserAgent() throws Exception {
+		AtomicReference<String> userAgent = new AtomicReference<>();
+		AtomicReference<String> revisionQuery = new AtomicReference<>();
+		AtomicReference<String> compareQuery = new AtomicReference<>();
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/w/api.php", exchange -> {
+			String query = exchange.getRequestURI().getRawQuery();
+			userAgent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+			String response;
+			if (query != null && query.contains("action=compare")) {
+				compareQuery.set(query);
+				response = "{\"compare\":{\"body\":\"<td class=\\\"diff-addedline\\\"><div>누적 문장</div></td>\"}}";
+			}
+			else {
+				revisionQuery.set(query);
+				response = "{\"query\":{\"pages\":[{\"revisions\":["
+						+ "{\"revid\":30,\"parentid\":20,\"comment\":\"최신\"},"
+						+ "{\"revid\":10,\"parentid\":4,\"comment\":\"오래됨\"}]}]}}";
+			}
+			byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().add("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, bytes.length);
+			try (OutputStream output = exchange.getResponseBody()) {
+				output.write(bytes);
+			}
+		});
+		server.start();
+		try {
+			SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(null, "test-key", WebClient.builder()
+					.defaultHeader("User-Agent", SpringAiSummaryAdapter.USER_AGENT)
+					.build());
+			int port = server.getAddress().getPort();
+			SpringAiSummaryAdapter.RevisionWindow window = adapter.fetchFrom(
+					"http://127.0.0.1:" + port, "Pelton", 3);
+
+			assertEquals(SpringAiSummaryAdapter.USER_AGENT, userAgent.get());
+			assertTrue(revisionQuery.get().contains("rvlimit=3"));
+			assertTrue(compareQuery.get().contains("fromrev=4"));
+			assertTrue(compareQuery.get().contains("torev=30"));
+			assertEquals(List.of("오래됨", "최신"), window.comments());
+			assertEquals("누적 문장", window.diffText());
+		}
+		finally {
+			server.stop(0);
+		}
+	}
+
+	@Test
+	void returnsNullWhenTheRevisionPayloadHasNoPages() {
+		assertNull(SpringAiSummaryAdapter.parseRevisions(json.readTree("{\"query\":{\"pages\":[]}}")));
+	}
+
+}

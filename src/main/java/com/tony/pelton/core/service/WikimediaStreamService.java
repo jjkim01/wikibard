@@ -2,9 +2,11 @@ package com.tony.pelton.core.service;
 
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -26,11 +28,21 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final NotificationPort notificationPort;
 
+	private final ArticleSummaryPort articleSummaryPort;
+
 	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
 
 	public WikimediaStreamService(WindowStateStorePort windowStateStorePort, NotificationPort notificationPort) {
+		this(windowStateStorePort, notificationPort, (wiki, title, editCount, recentComments, cumulativeDiffText) -> "");
+	}
+
+	public WikimediaStreamService(
+			WindowStateStorePort windowStateStorePort,
+			NotificationPort notificationPort,
+			ArticleSummaryPort articleSummaryPort) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.notificationPort = notificationPort;
+		this.articleSummaryPort = articleSummaryPort;
 	}
 
 	@Override
@@ -72,9 +84,25 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		}
 
 		long activeWikis = windowStateStorePort.countBetween(globalKey, from, now);
+		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d · 언어 %d"
+				.formatted(count, userCount, uniqueUsers, activeWikis);
 		notificationPort.send(
 				"%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
-						.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url()));
+						.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url()),
+				summaryOrStats(event, count, stats));
+	}
+
+	private String summaryOrStats(WikimediaChangeEvent event, long count, String stats) {
+		try {
+			String summary = articleSummaryPort.summarize(event.wiki(), event.title(), count, List.of(), "");
+			if (summary == null || summary.isBlank()) {
+				return stats;
+			}
+			return summary.strip();
+		}
+		catch (RuntimeException ex) {
+			return stats;
+		}
 	}
 
 	private static String prefixOf(long activeWikis) {

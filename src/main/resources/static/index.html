@@ -144,149 +144,141 @@
 	<main>
 		<ol id="feed"><li class="empty">아직 수신한 편집이 없습니다.</li></ol>
 	</main>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/howler/2.2.4/howler.min.js"></script>
 	<script>
-		const SOUND_PRESETS = {
-			botTick: {
-				type: "sine",
-				frequency: 880,
-				attack: 0.002,
-				decay: 0.08,
-				peak: 0.06,
-				filter: { type: "lowpass", frequency: 1800 }
-			},
-			chime: {
-				type: "sine",
-				notes: [261.63, 293.66, 329.63, 392.0, 440.0],
-				attack: 0.01,
-				decay: 0.55,
-				peak: 0.22,
-				filter: { type: "lowpass", frequency: 2400 }
-			},
-			localBurst: {
-				type: "sine",
-				baseFrequency: 98,
-				partials: [
-					{ ratio: 1, gain: 0.55 },
-					{ ratio: 1.47, gain: 0.28 },
-					{ ratio: 2.14, gain: 0.16 },
-					{ ratio: 2.71, gain: 0.1 },
-					{ ratio: 3.36, gain: 0.06 }
-				],
-				attack: 0.03,
-				decay: 2.4,
-				filter: { type: "lowpass", frequency: 900 }
-			},
-			globalBurst: {
-				type: "sawtooth",
-				notes: [55, 82.41],
-				attack: 0.12,
-				decay: 2.6,
-				peak: 0.16,
-				filter: { type: "lowpass", startFrequency: 140, peakFrequency: 720, endFrequency: 180 }
-			}
+		const SOUNDSCAPE = {
+			root: "/sounds",
+			notes: 24,
+			polyphony: 6,
+			botGapMs: 140,
+			bot: { folder: "clav", note: 24, volume: 0.05 },
+			edit: { folder: "celesta", volume: 0.20 },
+			local: { file: "swells/swell1.mp3", volume: 0.45 },
+			global: { files: ["swells/swell2.mp3", "swells/swell3.mp3"], volume: 0.70 }
 		};
 
 		class SoundEngine {
-			constructor(presets) {
-				this.presets = presets;
-				this.context = null;
-				this.master = null;
-				this.armed = false;
-				this.muted = false;
-				this.volume = 0.7;
-				this.chimeIndex = 0;
+			constructor(config) {
+				this.config = config;
+				this.bells = [];
+				this.lastBotAt = 0;
+				this.celesta = this.loadScale(config.edit.folder, config.edit.volume);
+				this.clav = this.loadScale(config.bot.folder, config.bot.volume);
+				this.localSwell = this.loadSwell(config.local.file, config.local.volume);
+				this.globalSwells = config.global.files.map((file) => this.loadSwell(file, config.global.volume));
+				Howler.volume(0.7);
+			}
+
+			loadScale(folder, volume) {
+				const notes = [];
+				for (let note = 1; note <= this.config.notes; note += 1) {
+					notes.push(new Howl({
+						src: [this.config.root + "/" + folder + "/c" + String(note).padStart(3, "0") + ".mp3"],
+						volume: volume,
+						preload: true
+					}));
+				}
+				return notes;
+			}
+
+			loadSwell(file, volume) {
+				return new Howl({
+					src: [this.config.root + "/" + file],
+					volume: volume,
+					preload: true
+				});
 			}
 
 			async resume() {
 				try {
-					if (!this.context) {
-						this.context = new AudioContext();
-						this.master = this.context.createGain();
-						this.master.connect(this.context.destination);
-						this.applyVolume();
+					if (Howler.ctx && Howler.ctx.state !== "running") {
+						await Howler.ctx.resume();
 					}
-					if (this.context.state !== "running") {
-						await this.context.resume();
-					}
-					this.armed = this.context.state === "running";
 				} catch (error) {
-					this.armed = false;
+					// 브라우저가 자동재생을 막으면 다음 클릭에서 다시 연다.
 				}
 			}
 
 			setVolume(value) {
-				this.volume = value;
-				this.applyVolume();
+				Howler.volume(value);
 			}
 
 			setMuted(muted) {
-				this.muted = muted;
-				this.applyVolume();
-			}
-
-			applyVolume() {
-				if (!this.master) {
-					return;
-				}
-				this.master.gain.value = this.muted ? 0 : this.volume;
+				Howler.mute(muted);
 			}
 
 			playBotTick() {
-				const preset = this.presets.botTick;
-				this.playVoice(preset, [preset.frequency], preset.peak);
+				const now = performance.now();
+				if (now - this.lastBotAt < this.config.botGapMs) {
+					return;
+				}
+				if (this.bells.length >= this.config.polyphony) {
+					return;
+				}
+				this.lastBotAt = now;
+				this.startBell(this.clav[this.config.bot.note - 1]);
 			}
 
-			playChime() {
-				const preset = this.presets.chime;
-				const frequency = preset.notes[this.chimeIndex % preset.notes.length];
-				this.chimeIndex += 1;
-				this.playVoice(preset, [frequency], preset.peak);
+			playChime(title) {
+				if (this.bells.length >= this.config.polyphony) {
+					this.stopOldestBell();
+				}
+				this.startBell(this.celesta[this.noteIndex(title)]);
 			}
 
 			playLocalBurst() {
-				const preset = this.presets.localBurst;
-				const frequencies = preset.partials.map((partial) => preset.baseFrequency * partial.ratio);
-				const gains = preset.partials.map((partial) => partial.gain);
-				this.playVoice(preset, frequencies, null, gains);
+				this.restart(this.localSwell);
 			}
 
 			playGlobalBurst() {
-				this.playVoice(this.presets.globalBurst, this.presets.globalBurst.notes, this.presets.globalBurst.peak);
+				const swell = this.globalSwells[Math.floor(Math.random() * this.globalSwells.length)];
+				this.restart(swell);
 			}
 
-			playVoice(preset, frequencies, peak, gains) {
-				if (!this.armed || !this.context) {
+			noteIndex(title) {
+				const text = title || "";
+				let hash = 0;
+				for (let i = 0; i < text.length; i += 1) {
+					hash = Math.imul(hash, 31) + text.charCodeAt(i);
+				}
+				const base = Math.abs(hash) % this.config.notes;
+				const fuzz = Math.floor(Math.random() * 3) - 1;
+				return (base + fuzz + this.config.notes) % this.config.notes;
+			}
+
+			startBell(howl) {
+				const id = howl.play();
+				const token = { howl: howl, id: id };
+				this.bells.push(token);
+				const release = () => {
+					this.bells = this.bells.filter((bell) => bell !== token);
+				};
+				howl.once("end", release, id);
+				howl.once("stop", release, id);
+				howl.once("playerror", () => {
+					release();
+					howl.once("unlock", () => this.startBell(howl));
+				}, id);
+				window.setTimeout(release, 4000);
+			}
+
+			stopOldestBell() {
+				const oldest = this.bells.shift();
+				if (!oldest) {
 					return;
 				}
-				const now = this.context.currentTime;
-				const filter = this.context.createBiquadFilter();
-				filter.type = preset.filter.type;
-				const startFrequency = preset.filter.startFrequency || preset.filter.frequency;
-				filter.frequency.setValueAtTime(startFrequency, now);
-				if (preset.filter.peakFrequency) {
-					filter.frequency.exponentialRampToValueAtTime(preset.filter.peakFrequency, now + preset.attack + 0.35);
-					filter.frequency.exponentialRampToValueAtTime(preset.filter.endFrequency, now + preset.decay);
-				}
-				filter.connect(this.master);
+				oldest.howl.stop(oldest.id);
+			}
 
-				frequencies.forEach((frequency, index) => {
-					const oscillator = this.context.createOscillator();
-					const gain = this.context.createGain();
-					const level = gains ? gains[index] : peak;
-					oscillator.type = preset.type;
-					oscillator.frequency.value = frequency;
-					gain.gain.setValueAtTime(0.0001, now);
-					gain.gain.exponentialRampToValueAtTime(level, now + preset.attack);
-					gain.gain.exponentialRampToValueAtTime(0.0001, now + preset.attack + preset.decay);
-					oscillator.connect(gain);
-					gain.connect(filter);
-					oscillator.start(now);
-					oscillator.stop(now + preset.attack + preset.decay + 0.05);
-				});
+			restart(howl) {
+				if (howl.playing()) {
+					howl.stop();
+				}
+				howl.play();
 			}
 		}
 
-		const engine = new SoundEngine(SOUND_PRESETS);
+		const engine = new SoundEngine(SOUNDSCAPE);
 		const feed = document.getElementById("feed");
 		const status = document.getElementById("status");
 		const pulse = document.getElementById("pulse");
@@ -355,7 +347,7 @@
 			if (bot) {
 				engine.playBotTick();
 			} else {
-				engine.playChime();
+				engine.playChime(data.title);
 			}
 		});
 		source.addEventListener("burst", (event) => {

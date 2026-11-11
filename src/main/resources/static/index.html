@@ -12,6 +12,7 @@
 			--line: #2c3828;
 			--text: #e6efe2;
 			--muted: #8ea08a;
+			--bot: #8a9386;
 			--edit: #d7e26a;
 			--local: #7ec8c3;
 			--global: #e2a15a;
@@ -86,6 +87,7 @@
 			background: transparent;
 		}
 
+		.pulse.is-bot { border-color: var(--bot); box-shadow: 0 0 0 3px rgba(138, 147, 134, 0.16); }
 		.pulse.is-edit { border-color: var(--edit); box-shadow: 0 0 0 6px rgba(215, 226, 106, 0.18); }
 		.pulse.is-local { border-color: var(--local); box-shadow: 0 0 0 8px rgba(126, 200, 195, 0.2); }
 		.pulse.is-global { border-color: var(--global); box-shadow: 0 0 0 12px rgba(226, 161, 90, 0.24); }
@@ -110,12 +112,19 @@
 			border-left: 3px solid var(--line);
 		}
 
+		li.bot { border-left-color: #4a5248; }
 		li.edit { border-left-color: var(--edit); }
 		li.local { border-left-color: var(--local); }
 		li.global { border-left-color: var(--global); }
 
 		time, .wiki { color: var(--muted); font-size: 13px; }
 		.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.bot-tag {
+			margin-right: 6px;
+			color: var(--bot);
+			font-size: 11px;
+			letter-spacing: 0.04em;
+		}
 
 		.empty { color: var(--muted); }
 	</style>
@@ -138,6 +147,14 @@
 	</main>
 	<script>
 		const SOUND_PRESETS = {
+			botTick: {
+				type: "sine",
+				frequency: 880,
+				attack: 0.002,
+				decay: 0.08,
+				peak: 0.06,
+				filter: { type: "lowpass", frequency: 1800 }
+			},
 			chime: {
 				type: "sine",
 				notes: [261.63, 293.66, 329.63, 392.0, 440.0],
@@ -209,6 +226,11 @@
 					return;
 				}
 				this.master.gain.value = this.muted ? 0 : this.volume;
+			}
+
+			playBotTick() {
+				const preset = this.presets.botTick;
+				this.playVoice(preset, [preset.frequency], preset.peak);
 			}
 
 			playChime() {
@@ -293,7 +315,7 @@
 			pulse.className = "pulse is-" + kind;
 		}
 
-		function addFeedItem(kind, wiki, title, detail) {
+		function addFeedItem(kind, wiki, title, detail, bot) {
 			const empty = feed.querySelector(".empty");
 			if (empty) {
 				empty.remove();
@@ -307,7 +329,13 @@
 			wikiCell.textContent = wiki || "";
 			const titleCell = document.createElement("span");
 			titleCell.className = "title";
-			titleCell.textContent = detail ? title + " · " + detail : title;
+			if (bot) {
+				const tag = document.createElement("span");
+				tag.className = "bot-tag";
+				tag.textContent = "[봇]";
+				titleCell.append(tag);
+			}
+			titleCell.append(detail ? title + " · " + detail : title);
 			item.append(time, wikiCell, titleCell);
 			feed.prepend(item);
 			while (feed.children.length > 40) {
@@ -324,9 +352,14 @@
 		});
 		source.addEventListener("edit", (event) => {
 			const data = JSON.parse(event.data);
-			addFeedItem("edit", data.wiki, data.title, data.user);
-			showPulse("edit");
-			engine.playChime();
+			const bot = data.bot === true;
+			addFeedItem(bot ? "bot" : "edit", data.wiki, data.title, data.user, bot);
+			showPulse(bot ? "bot" : "edit");
+			if (bot) {
+				engine.playBotTick();
+			} else {
+				engine.playChime();
+			}
 		});
 		source.addEventListener("burst", (event) => {
 			const data = JSON.parse(event.data);

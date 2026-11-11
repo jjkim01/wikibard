@@ -38,7 +38,7 @@ public class WikimediaKafkaConsumer {
 			if (!isArticleChange(event)) {
 				return;
 			}
-			soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user());
+			soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user(), event.bot());
 			wikimediaStreamUseCase.process(event);
 		}
 		catch (RuntimeException ex) {

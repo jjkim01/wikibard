@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>펠톤 사운드스케이프</title>
+	<style>
+		:root {
+			color-scheme: dark;
+			--bg: #10140f;
+			--panel: #181e16;
+			--line: #2c3828;
+			--text: #e6efe2;
+			--muted: #8ea08a;
+			--edit: #d7e26a;
+			--local: #7ec8c3;
+			--global: #e2a15a;
+		}
+
+		* { box-sizing: border-box; }
+
+		body {
+			margin: 0;
+			min-height: 100vh;
+			background: var(--bg);
+			color: var(--text);
+			font: 16px/1.5 "Iowan Old Style", Palatino, "Apple SD Gothic Neo", sans-serif;
+		}
+
+		header {
+			display: flex;
+			align-items: center;
+			gap: 24px;
+			padding: 20px 28px;
+			border-bottom: 1px solid var(--line);
+		}
+
+		h1 {
+			margin: 0;
+			font-size: 22px;
+			font-weight: 600;
+			letter-spacing: 0.04em;
+		}
+
+		header p {
+			margin: 2px 0 0;
+			color: var(--muted);
+			font-size: 13px;
+		}
+
+		.controls {
+			margin-left: auto;
+			display: flex;
+			align-items: center;
+			gap: 12px;
+		}
+
+		button, input { font: inherit; }
+
+		button {
+			border: 1px solid var(--line);
+			background: var(--panel);
+			color: var(--text);
+			padding: 8px 14px;
+			cursor: pointer;
+		}
+
+		button[aria-pressed="true"] {
+			border-color: var(--edit);
+			color: var(--edit);
+		}
+
+		label {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			color: var(--muted);
+			font-size: 13px;
+		}
+
+		.pulse {
+			width: 18px;
+			height: 18px;
+			border-radius: 50%;
+			border: 2px solid var(--line);
+			background: transparent;
+		}
+
+		.pulse.is-edit { border-color: var(--edit); box-shadow: 0 0 0 6px rgba(215, 226, 106, 0.18); }
+		.pulse.is-local { border-color: var(--local); box-shadow: 0 0 0 8px rgba(126, 200, 195, 0.2); }
+		.pulse.is-global { border-color: var(--global); box-shadow: 0 0 0 12px rgba(226, 161, 90, 0.24); }
+
+		main { padding: 20px 28px 40px; }
+
+		ol {
+			list-style: none;
+			margin: 0;
+			padding: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+
+		li {
+			display: grid;
+			grid-template-columns: 88px 72px 1fr;
+			gap: 12px;
+			padding: 10px 12px;
+			background: var(--panel);
+			border-left: 3px solid var(--line);
+		}
+
+		li.edit { border-left-color: var(--edit); }
+		li.local { border-left-color: var(--local); }
+		li.global { border-left-color: var(--global); }
+
+		time, .wiki { color: var(--muted); font-size: 13px; }
+		.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+		.empty { color: var(--muted); }
+	</style>
+</head>
+<body>
+	<header>
+		<div>
+			<h1>펠톤 사운드스케이프</h1>
+			<p id="status">사운드를 켜면 편집이 들립니다.</p>
+		</div>
+		<div id="pulse" class="pulse" aria-hidden="true"></div>
+		<div class="controls">
+			<button id="arm" type="button">사운드 켜기</button>
+			<button id="mute" type="button" aria-pressed="false" disabled>음소거</button>
+			<label>볼륨 <input id="volume" type="range" min="0" max="100" value="70"></label>
+		</div>
+	</header>
+	<main>
+		<ol id="feed"><li class="empty">아직 수신한 편집이 없습니다.</li></ol>
+	</main>
+	<script>
+		const SOUND_PRESETS = {
+			chime: {
+				type: "sine",
+				notes: [261.63, 293.66, 329.63, 392.0, 440.0],
+				attack: 0.01,
+				decay: 0.55,
+				peak: 0.22,
+				filter: { type: "lowpass", frequency: 2400 }
+			},
+			localBurst: {
+				type: "sine",
+				baseFrequency: 98,
+				partials: [
+					{ ratio: 1, gain: 0.55 },
+					{ ratio: 1.47, gain: 0.28 },
+					{ ratio: 2.14, gain: 0.16 },
+					{ ratio: 2.71, gain: 0.1 },
+					{ ratio: 3.36, gain: 0.06 }
+				],
+				attack: 0.03,
+				decay: 2.4,
+				filter: { type: "lowpass", frequency: 900 }
+			},
+			globalBurst: {
+				type: "sawtooth",
+				notes: [55, 82.41],
+				attack: 0.12,
+				decay: 2.6,
+				peak: 0.16,
+				filter: { type: "lowpass", startFrequency: 140, peakFrequency: 720, endFrequency: 180 }
+			}
+		};
+
+		class SoundEngine {
+			constructor(presets) {
+				this.presets = presets;
+				this.context = null;
+				this.master = null;
+				this.armed = false;
+				this.muted = false;
+				this.volume = 0.7;
+				this.chimeIndex = 0;
+			}
+
+			async resume() {
+				if (!this.context) {
+					this.context = new AudioContext();
+					this.master = this.context.createGain();
+					this.master.connect(this.context.destination);
+					this.applyVolume();
+				}
+				if (this.context.state !== "running") {
+					await this.context.resume();
+				}
+				this.armed = true;
+			}
+
+			setVolume(value) {
+				this.volume = value;
+				this.applyVolume();
+			}
+
+			setMuted(muted) {
+				this.muted = muted;
+				this.applyVolume();
+			}
+
+			applyVolume() {
+				if (!this.master) {
+					return;
+				}
+				this.master.gain.value = this.muted ? 0 : this.volume;
+			}
+
+			playChime() {
+				const preset = this.presets.chime;
+				const frequency = preset.notes[this.chimeIndex % preset.notes.length];
+				this.chimeIndex += 1;
+				this.playVoice(preset, [frequency], preset.peak);
+			}
+
+			playLocalBurst() {
+				const preset = this.presets.localBurst;
+				const frequencies = preset.partials.map((partial) => preset.baseFrequency * partial.ratio);
+				const gains = preset.partials.map((partial) => partial.gain);
+				this.playVoice(preset, frequencies, null, gains);
+			}
+
+			playGlobalBurst() {
+				this.playVoice(this.presets.globalBurst, this.presets.globalBurst.notes, this.presets.globalBurst.peak);
+			}
+
+			playVoice(preset, frequencies, peak, gains) {
+				if (!this.armed || !this.context) {
+					return;
+				}
+				const now = this.context.currentTime;
+				const filter = this.context.createBiquadFilter();
+				filter.type = preset.filter.type;
+				const startFrequency = preset.filter.startFrequency || preset.filter.frequency;
+				filter.frequency.setValueAtTime(startFrequency, now);
+				if (preset.filter.peakFrequency) {
+					filter.frequency.exponentialRampToValueAtTime(preset.filter.peakFrequency, now + preset.attack + 0.35);
+					filter.frequency.exponentialRampToValueAtTime(preset.filter.endFrequency, now + preset.decay);
+				}
+				filter.connect(this.master);
+
+				frequencies.forEach((frequency, index) => {
+					const oscillator = this.context.createOscillator();
+					const gain = this.context.createGain();
+					const level = gains ? gains[index] : peak;
+					oscillator.type = preset.type;
+					oscillator.frequency.value = frequency;
+					gain.gain.setValueAtTime(0.0001, now);
+					gain.gain.exponentialRampToValueAtTime(level, now + preset.attack);
+					gain.gain.exponentialRampToValueAtTime(0.0001, now + preset.attack + preset.decay);
+					oscillator.connect(gain);
+					gain.connect(filter);
+					oscillator.start(now);
+					oscillator.stop(now + preset.attack + preset.decay + 0.05);
+				});
+			}
+		}
+
+		const engine = new SoundEngine(SOUND_PRESETS);
+		const feed = document.getElementById("feed");
+		const status = document.getElementById("status");
+		const pulse = document.getElementById("pulse");
+		const armButton = document.getElementById("arm");
+		const muteButton = document.getElementById("mute");
+		const volumeInput = document.getElementById("volume");
+
+		armButton.addEventListener("click", async () => {
+			await engine.resume();
+			armButton.textContent = "사운드 켜짐";
+			muteButton.disabled = false;
+			status.textContent = source.readyState === EventSource.OPEN
+				? "편집을 듣는 중"
+				: "스트림에 연결하는 중";
+		});
+
+		muteButton.addEventListener("click", () => {
+			const muted = muteButton.getAttribute("aria-pressed") !== "true";
+			muteButton.setAttribute("aria-pressed", String(muted));
+			muteButton.textContent = muted ? "음소거 해제" : "음소거";
+			engine.setMuted(muted);
+		});
+
+		volumeInput.addEventListener("input", () => {
+			engine.setVolume(Number(volumeInput.value) / 100);
+		});
+
+		function showPulse(kind) {
+			pulse.className = "pulse is-" + kind;
+		}
+
+		function addFeedItem(kind, wiki, title, detail) {
+			const empty = feed.querySelector(".empty");
+			if (empty) {
+				empty.remove();
+			}
+			const item = document.createElement("li");
+			item.className = kind;
+			const time = document.createElement("time");
+			time.textContent = new Date().toLocaleTimeString("ko-KR", { hour12: false });
+			const wikiCell = document.createElement("span");
+			wikiCell.className = "wiki";
+			wikiCell.textContent = wiki || "";
+			const titleCell = document.createElement("span");
+			titleCell.className = "title";
+			titleCell.textContent = detail ? title + " · " + detail : title;
+			item.append(time, wikiCell, titleCell);
+			feed.prepend(item);
+			while (feed.children.length > 40) {
+				feed.lastElementChild.remove();
+			}
+		}
+
+		const source = new EventSource("/api/stream/events");
+		source.addEventListener("open", () => {
+			status.textContent = engine.armed ? "편집을 듣는 중" : "연결됨. 사운드를 켜면 들립니다.";
+		});
+		source.addEventListener("error", () => {
+			status.textContent = "스트림이 끊겼습니다. 다시 연결합니다.";
+		});
+		source.addEventListener("edit", (event) => {
+			const data = JSON.parse(event.data);
+			addFeedItem("edit", data.wiki, data.title, data.user);
+			showPulse("edit");
+			engine.playChime();
+		});
+		source.addEventListener("burst", (event) => {
+			const data = JSON.parse(event.data);
+			const global = data.level === "global";
+			addFeedItem(global ? "global" : "local", data.wiki, data.title, global ? "글로벌 속보" : "속보");
+			showPulse(global ? "global" : "local");
+			if (global) {
+				engine.playGlobalBurst();
+			} else {
+				engine.playLocalBurst();
+			}
+		});
+	</script>
+</body>
+</html>

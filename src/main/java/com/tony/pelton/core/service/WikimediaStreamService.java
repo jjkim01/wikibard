@@ -8,8 +8,8 @@ import com.tony.pelton.core.port.out.WindowStateStorePort;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 동일 문서가 최근 5분 안에 10회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
- * 임계값을 넘긴 뒤에는 5분 쿨다운으로 반복 알림을 막는다.
+ * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
+ * 여러 언어판이 같은 제목을 고치면 글로벌 속보로 구분하고, 임계값 이후 5분은 재알림을 막는다.
  */
 public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
@@ -49,6 +49,8 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		}
 		String userKey = userWindowKey(event);
 		windowStateStorePort.record(userKey, now, event.user());
+		String globalKey = globalWindowKey(event);
+		windowStateStorePort.record(globalKey, now, event.wiki());
 
 		long count = windowStateStorePort.countBetween(key, from, now);
 		if (count < BURST_THRESHOLD) {
@@ -65,12 +67,20 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 		long botCount = windowStateStorePort.countBetween(botWindowKey(event), from, now);
 		long userCount = Math.max(0L, count - botCount);
-		String prefix = userCount == 0
-				? "[🤖 위키 봇 대량 작업]"
-				: "[🚨 위키피디아 속보 버스트 감지]";
+		long activeWikis = windowStateStorePort.countBetween(globalKey, from, now);
 		notificationPort.send(
-				"%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s, 링크=%s"
-						.formatted(prefix, event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, event.user(), event.url()));
+				"%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
+						.formatted(prefixOf(userCount, activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url()));
+	}
+
+	private static String prefixOf(long userCount, long activeWikis) {
+		if (userCount == 0) {
+			return "[🤖 위키 봇 작업]";
+		}
+		if (activeWikis >= 2) {
+			return "[🚨 위키 글로벌 속보]";
+		}
+		return "[ℹ️ 위키 속보]";
 	}
 
 	private boolean tryAcquireCooldown(String key, long now) {
@@ -95,6 +105,10 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private static String userWindowKey(WikimediaChangeEvent event) {
 		return "wiki:burst:users:" + event.wiki() + ":" + event.title();
+	}
+
+	private static String globalWindowKey(WikimediaChangeEvent event) {
+		return "wiki:burst:global:" + event.title();
 	}
 
 	private static String memberOf(WikimediaChangeEvent event, long now) {

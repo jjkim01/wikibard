@@ -82,10 +82,33 @@ class WikimediaStreamServiceTest {
 
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
-		assertTrue(message.startsWith("[🚨 위키피디아 속보 버스트 감지]"));
-		assertTrue(message.contains("최근 5분 편집=3회 (사람 1회, 봇 2회, 고유 편집자 2명)"));
+		assertTrue(message.startsWith("[ℹ️ 위키 속보]"));
+		assertTrue(message.contains("최근 5분 편집=3회 (사람 1회, 봇 2회, 고유 편집자 2명, 참여 언어 1개)"));
 		assertTrue(message.contains("마지막 편집자=축구팬"));
 		assertTrue(message.contains("링크=" + url));
+	}
+
+	@Test
+	void sendsGlobalAlertWhenTheSameTitleBurstsAcrossWikis() {
+		service.process(edit("frwiki", "Pelton", "editor-fr", false, "fr-1"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(1, notifications.messages.size());
+		String message = notifications.messages.get(0);
+		assertTrue(message.startsWith("[🚨 위키 글로벌 속보]"));
+		assertTrue(message.contains("참여 언어 2개"));
+	}
+
+	@Test
+	void sendsBotAlertWhenOnlyBotsEdit() {
+		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-1"));
+		service.process(edit("enwiki", "Pelton", "bot-b", true, "bot-2"));
+		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-3"));
+
+		assertEquals(1, notifications.messages.size());
+		assertTrue(notifications.messages.get(0).startsWith("[🤖 위키 봇 작업]"));
 	}
 
 	private static WikimediaChangeEvent edit(String wiki, String title, String user, boolean bot, String eventId) {

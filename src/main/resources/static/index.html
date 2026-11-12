@@ -868,7 +868,10 @@
 			const summary = document.createElement("p");
 			summary.className = "summary";
 			summary.textContent = note;
-			item.append(eyebrow, heading, summary);
+			const badge = document.createElement("p");
+			badge.className = "latency";
+			badge.textContent = "(AI 대기 중)";
+			item.append(eyebrow, heading, summary, badge);
 			signals.prepend(item);
 			trim(signals, 8);
 		}
@@ -913,7 +916,9 @@
 			if (!note) {
 				return;
 			}
-			note.textContent = data.summary.trim();
+			const incoming = data.summary.trim();
+			const fallback = incoming === note.textContent.trim();
+			note.textContent = incoming;
 			const seconds = Number(data.elapsedMs) / 1000;
 			let badge = target.querySelector(".latency");
 			if (!badge) {
@@ -921,9 +926,9 @@
 				badge.className = "latency";
 				note.insertAdjacentElement("afterend", badge);
 			}
-			if (Number.isFinite(seconds)) {
-				badge.textContent = `(AI 요약 · ${seconds.toFixed(1)}s)`;
-			}
+			badge.textContent = fallback || !Number.isFinite(seconds)
+				? "(통계 요약)"
+				: `(AI 요약 · ${seconds.toFixed(1)}s)`;
 			note.classList.remove("is-updated");
 			window.requestAnimationFrame(() => note.classList.add("is-updated"));
 		});

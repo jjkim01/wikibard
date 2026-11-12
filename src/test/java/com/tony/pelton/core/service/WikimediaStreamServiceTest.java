@@ -1,6 +1,7 @@
 package com.tony.pelton.core.service;
 
 import com.tony.pelton.adapter.outbound.InMemoryWindowStateAdapter;
+import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.out.NotificationPort;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,7 +23,7 @@ class WikimediaStreamServiceTest {
 	@BeforeEach
 	void setUp() {
 		notifications = new RecordingNotificationPort();
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications, Runnable::run);
+		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications);
 	}
 
 	@Test
@@ -102,8 +103,8 @@ class WikimediaStreamServiceTest {
 	}
 
 	@Test
-	void summarizesWithTheFiveMinuteEditCountAndFallsBackToStats() {
-		List<Long> counts = new ArrayList<>();
+	void publishesTheFiveMinuteEditCountWithTheStatsCard() {
+		List<BurstTask> tasks = new ArrayList<>();
 		List<String> summaries = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
 			@Override
@@ -119,25 +120,26 @@ class WikimediaStreamServiceTest {
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
 				recording,
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> {
-					counts.add(editCount);
-					return "";
-				},
-				Runnable::run);
+				tasks::add);
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
-		assertEquals(List.of(3L), counts);
+		assertEquals(1, tasks.size());
+		assertEquals("enwiki", tasks.get(0).wiki());
+		assertEquals("Pelton", tasks.get(0).title());
+		assertEquals(3L, tasks.get(0).editCount());
+		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", tasks.get(0).stats());
 		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", summaries.get(0));
+		assertTrue(tasks.get(0).triggeredAt() > 0L);
 	}
 
 	@Test
-	void sendsModelSummaryWhenThePortReturnsTwoLines() {
+	void publishesABurstTaskWithoutUpdatingTheSummary() {
+		List<BurstTask> tasks = new ArrayList<>();
 		List<String> immediate = new ArrayList<>();
 		List<String> updates = new ArrayList<>();
-		List<Long> elapsed = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
 			@Override
 			public void send(String message) {
@@ -151,23 +153,20 @@ class WikimediaStreamServiceTest {
 			@Override
 			public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
 				updates.add(summary);
-				elapsed.add(elapsedMs);
 			}
 		};
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
 				recording,
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
-				Runnable::run);
+				tasks::add);
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", immediate.get(0));
-		assertEquals(List.of("원인\n전말"), updates);
-		assertEquals(1, elapsed.size());
-		assertTrue(elapsed.get(0) >= 0L);
+		assertEquals(1, tasks.size());
+		assertTrue(updates.isEmpty());
 	}
 
 	@Test

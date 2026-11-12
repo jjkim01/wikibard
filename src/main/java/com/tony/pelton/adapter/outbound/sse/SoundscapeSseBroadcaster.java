@@ -1,5 +1,6 @@
 package com.tony.pelton.adapter.outbound.sse;
 
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,19 @@ public class SoundscapeSseBroadcaster {
 
 	public SoundscapeSseBroadcaster(ObjectMapper objectMapper) {
 		this.objectMapper = objectMapper;
+	}
+
+	@PreDestroy
+	public void closeAll() {
+		for (SseEmitter emitter : emitters) {
+			try {
+				emitter.complete();
+			}
+			catch (RuntimeException ignored) {
+				// 이미 닫힌 연결은 목록에서만 빼면 된다.
+			}
+		}
+		emitters.clear();
 	}
 
 	public SseEmitter subscribe() {

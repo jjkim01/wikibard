@@ -1,19 +1,13 @@
 package com.tony.pelton.core.service;
 
+import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
-import com.tony.pelton.core.port.out.ArticleSummaryPort;
-import com.tony.pelton.core.port.out.ArticleSummaryResult;
+import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
-import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
-import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executor;
-import java.util.concurrent.ForkJoinPool;
 
 /**
  * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
@@ -21,8 +15,6 @@ import java.util.concurrent.ForkJoinPool;
  * 임계값 이후 5분은 재알림을 막는다.
  */
 public final class WikimediaStreamService implements WikimediaStreamUseCase {
-
-	private static final Logger log = System.getLogger(WikimediaStreamService.class.getName());
 
 	static final long WINDOW_MILLIS = 300_000L;
 
@@ -36,39 +28,22 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final NotificationPort notificationPort;
 
-	private final ArticleSummaryPort articleSummaryPort;
-
-	private final Executor executor;
+	private final BurstTaskPublishPort burstTaskPublishPort;
 
 	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
 
 	public WikimediaStreamService(WindowStateStorePort windowStateStorePort, NotificationPort notificationPort) {
-		this(windowStateStorePort, notificationPort, (wiki, title, editCount, recentComments, cumulativeDiffText) -> "", ForkJoinPool.commonPool());
+		this(windowStateStorePort, notificationPort, task -> {
+		});
 	}
 
 	public WikimediaStreamService(
 			WindowStateStorePort windowStateStorePort,
 			NotificationPort notificationPort,
-			Executor executor) {
-		this(windowStateStorePort, notificationPort, (wiki, title, editCount, recentComments, cumulativeDiffText) -> "", executor);
-	}
-
-	public WikimediaStreamService(
-			WindowStateStorePort windowStateStorePort,
-			NotificationPort notificationPort,
-			ArticleSummaryPort articleSummaryPort) {
-		this(windowStateStorePort, notificationPort, articleSummaryPort, ForkJoinPool.commonPool());
-	}
-
-	public WikimediaStreamService(
-			WindowStateStorePort windowStateStorePort,
-			NotificationPort notificationPort,
-			ArticleSummaryPort articleSummaryPort,
-			Executor executor) {
+			BurstTaskPublishPort burstTaskPublishPort) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.notificationPort = notificationPort;
-		this.articleSummaryPort = articleSummaryPort;
-		this.executor = executor;
+		this.burstTaskPublishPort = burstTaskPublishPort;
 	}
 
 	@Override
@@ -116,30 +91,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 				.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 		long triggeredAt = System.currentTimeMillis();
 		notificationPort.send(message, stats);
-		CompletableFuture.runAsync(() -> {
-			long queueWaitMs = System.currentTimeMillis() - triggeredAt;
-			log.log(Level.INFO, "[BURST-QUEUE] wait=" + queueWaitMs + "ms");
-			ArticleSummaryResult measured = measureSummary(event, count, stats);
-			String summary = measured.text();
-			if (summary == null || summary.isBlank() || summary.equals(stats)) {
-				return;
-			}
-			notificationPort.updateSummary(event.wiki(), event.title(), summary, measured.totalElapsedMs());
-		}, executor);
-	}
-
-	private ArticleSummaryResult measureSummary(WikimediaChangeEvent event, long count, String stats) {
-		try {
-			ArticleSummaryResult measured = articleSummaryPort.summarizeMeasured(event.wiki(), event.title(), count, List.of(), "");
-			if (measured == null || measured.text() == null || measured.text().isBlank()) {
-				long elapsed = measured == null ? 0L : measured.totalElapsedMs();
-				return new ArticleSummaryResult(stats, elapsed);
-			}
-			return new ArticleSummaryResult(measured.text().strip(), measured.totalElapsedMs());
-		}
-		catch (RuntimeException ex) {
-			return new ArticleSummaryResult(stats, 0L);
-		}
+		burstTaskPublishPort.publish(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt));
 	}
 
 	private static String prefixOf(long activeWikis) {

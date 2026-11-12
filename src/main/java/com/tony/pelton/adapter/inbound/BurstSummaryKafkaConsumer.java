@@ -1,0 +1,74 @@
+package com.tony.pelton.adapter.inbound;
+
+import com.tony.pelton.config.KafkaConfig;
+import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.port.out.ArticleSummaryPort;
+import com.tony.pelton.core.port.out.ArticleSummaryResult;
+import com.tony.pelton.core.port.out.NotificationPort;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
+
+/**
+ * 속보 요약 작업을 파티션 하나에서 한 건씩 꺼내 카드를 갱신한다.
+ */
+@Component
+public class BurstSummaryKafkaConsumer {
+
+	private static final Logger log = LoggerFactory.getLogger(BurstSummaryKafkaConsumer.class);
+
+	private final ObjectMapper objectMapper;
+
+	private final ArticleSummaryPort articleSummaryPort;
+
+	private final NotificationPort notificationPort;
+
+	public BurstSummaryKafkaConsumer(
+			ObjectMapper objectMapper,
+			ArticleSummaryPort articleSummaryPort,
+			NotificationPort notificationPort) {
+		this.objectMapper = objectMapper;
+		this.articleSummaryPort = articleSummaryPort;
+		this.notificationPort = notificationPort;
+	}
+
+	@KafkaListener(topics = KafkaConfig.BURST_SUMMARY_TOPIC, groupId = "pelton-burst-summary-group", concurrency = "1")
+	public void consume(String payload) {
+		BurstTask task;
+		try {
+			task = objectMapper.readValue(payload, BurstTask.class);
+		}
+		catch (RuntimeException ex) {
+			log.warn("속보 요약 작업을 읽지 못했습니다.", ex);
+			return;
+		}
+		if (task == null) {
+			return;
+		}
+		long waitMs = System.currentTimeMillis() - task.triggeredAt();
+		log.info("[BURST-TASK-QUEUE] wait={}ms title={}", waitMs, task.title());
+		ArticleSummaryResult result = measure(task);
+		notificationPort.updateSummary(task.wiki(), task.title(), result.text(), result.totalElapsedMs());
+	}
+
+	private ArticleSummaryResult measure(BurstTask task) {
+		try {
+			ArticleSummaryResult measured = articleSummaryPort.summarizeMeasured(
+					task.wiki(), task.title(), task.editCount(), List.of(), "");
+			if (measured == null || measured.text() == null || measured.text().isBlank()) {
+				long elapsed = measured == null ? 0L : measured.totalElapsedMs();
+				return new ArticleSummaryResult(task.stats(), elapsed);
+			}
+			return new ArticleSummaryResult(measured.text().strip(), measured.totalElapsedMs());
+		}
+		catch (RuntimeException ex) {
+			log.warn("속보 요약을 만들지 못했습니다. title={}", task.title(), ex);
+			return new ArticleSummaryResult(task.stats(), 0L);
+		}
+	}
+
+}

@@ -3,9 +3,12 @@ package com.tony.pelton.core.service;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
+import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,6 +21,8 @@ import java.util.concurrent.ForkJoinPool;
  * 임계값 이후 5분은 재알림을 막는다.
  */
 public final class WikimediaStreamService implements WikimediaStreamUseCase {
+
+	private static final Logger log = System.getLogger(WikimediaStreamService.class.getName());
 
 	static final long WINDOW_MILLIS = 300_000L;
 
@@ -109,26 +114,31 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 				.formatted(count, userCount, uniqueUsers, activeWikis);
 		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
 				.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
+		long triggeredAt = System.currentTimeMillis();
 		notificationPort.send(message, stats);
 		CompletableFuture.runAsync(() -> {
-			String summary = summaryOrStats(event, count, stats);
+			long queueWaitMs = System.currentTimeMillis() - triggeredAt;
+			log.log(Level.INFO, "[BURST-QUEUE] wait=" + queueWaitMs + "ms");
+			ArticleSummaryResult measured = measureSummary(event, count, stats);
+			String summary = measured.text();
 			if (summary == null || summary.isBlank() || summary.equals(stats)) {
 				return;
 			}
-			notificationPort.updateSummary(event.wiki(), event.title(), summary);
+			notificationPort.updateSummary(event.wiki(), event.title(), summary, measured.totalElapsedMs());
 		}, executor);
 	}
 
-	private String summaryOrStats(WikimediaChangeEvent event, long count, String stats) {
+	private ArticleSummaryResult measureSummary(WikimediaChangeEvent event, long count, String stats) {
 		try {
-			String summary = articleSummaryPort.summarize(event.wiki(), event.title(), count, List.of(), "");
-			if (summary == null || summary.isBlank()) {
-				return stats;
+			ArticleSummaryResult measured = articleSummaryPort.summarizeMeasured(event.wiki(), event.title(), count, List.of(), "");
+			if (measured == null || measured.text() == null || measured.text().isBlank()) {
+				long elapsed = measured == null ? 0L : measured.totalElapsedMs();
+				return new ArticleSummaryResult(stats, elapsed);
 			}
-			return summary.strip();
+			return new ArticleSummaryResult(measured.text().strip(), measured.totalElapsedMs());
 		}
 		catch (RuntimeException ex) {
-			return stats;
+			return new ArticleSummaryResult(stats, 0L);
 		}
 	}
 

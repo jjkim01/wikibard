@@ -35,10 +35,15 @@ public class ConsoleNotificationAdapter implements NotificationPort {
 
 	@Override
 	public void updateSummary(String wiki, String title, String summary) {
+		updateSummary(wiki, title, summary, 0L);
+	}
+
+	@Override
+	public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
 		if (summary == null || summary.isBlank()) {
 			return;
 		}
-		soundscapeSseBroadcaster.broadcastSummary(wiki, title, summary.strip());
+		soundscapeSseBroadcaster.broadcastSummary(wiki, title, summary.strip(), elapsedMs);
 	}
 
 	private static String levelOf(String message) {

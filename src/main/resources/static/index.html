@@ -222,6 +222,13 @@
 			animation: summary-in 0.45s ease;
 		}
 
+		.latency {
+			margin: 8px 0 0;
+			color: var(--muted);
+			font-size: 12px;
+			letter-spacing: 0.02em;
+		}
+
 		time, .wiki { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 		.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 		.bot-tag {
@@ -886,6 +893,7 @@
 		});
 		source.addEventListener("summary", (event) => {
 			const data = JSON.parse(event.data);
+			console.info(`[속보 요약 완료] ${data.title} (${data.elapsedMs}ms 소요)`);
 			if (typeof data.summary !== "string" || !data.summary.trim()) {
 				return;
 			}
@@ -906,6 +914,16 @@
 				return;
 			}
 			note.textContent = data.summary.trim();
+			const seconds = Number(data.elapsedMs) / 1000;
+			let badge = target.querySelector(".latency");
+			if (!badge) {
+				badge = document.createElement("p");
+				badge.className = "latency";
+				note.insertAdjacentElement("afterend", badge);
+			}
+			if (Number.isFinite(seconds)) {
+				badge.textContent = `(AI 요약 · ${seconds.toFixed(1)}s)`;
+			}
 			note.classList.remove("is-updated");
 			window.requestAnimationFrame(() => note.classList.add("is-updated"));
 		});

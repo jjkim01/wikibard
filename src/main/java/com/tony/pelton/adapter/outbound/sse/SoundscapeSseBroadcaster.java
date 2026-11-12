@@ -48,7 +48,11 @@ public class SoundscapeSseBroadcaster {
 	}
 
 	public void broadcastSummary(String wiki, String title, String summary) {
-		send("summary", new SummaryPayload(wiki, title, summary));
+		broadcastSummary(wiki, title, summary, 0L);
+	}
+
+	public void broadcastSummary(String wiki, String title, String summary, long elapsedMs) {
+		send("summary", new SummaryPayload(wiki, title, summary, elapsedMs));
 	}
 
 	private void send(String eventName, Object payload) {
@@ -88,7 +92,7 @@ public class SoundscapeSseBroadcaster {
 	private record BurstPayload(String level, String title, String wiki, String message, String summary) {
 	}
 
-	private record SummaryPayload(String wiki, String title, String summary) {
+	private record SummaryPayload(String wiki, String title, String summary, long elapsedMs) {
 	}
 
 }

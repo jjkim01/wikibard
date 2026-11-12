@@ -137,6 +137,7 @@ class WikimediaStreamServiceTest {
 	void sendsModelSummaryWhenThePortReturnsTwoLines() {
 		List<String> immediate = new ArrayList<>();
 		List<String> updates = new ArrayList<>();
+		List<Long> elapsed = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
 			@Override
 			public void send(String message) {
@@ -148,8 +149,9 @@ class WikimediaStreamServiceTest {
 			}
 
 			@Override
-			public void updateSummary(String wiki, String title, String summary) {
+			public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
 				updates.add(summary);
+				elapsed.add(elapsedMs);
 			}
 		};
 		WikimediaStreamService summarizing = new WikimediaStreamService(
@@ -164,6 +166,8 @@ class WikimediaStreamServiceTest {
 
 		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", immediate.get(0));
 		assertEquals(List.of("원인\n전말"), updates);
+		assertEquals(1, elapsed.size());
+		assertTrue(elapsed.get(0) >= 0L);
 	}
 
 	@Test

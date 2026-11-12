@@ -107,11 +107,15 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		long activeWikis = windowStateStorePort.countBetween(globalKey, from, now);
 		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d · 언어 %d"
 				.formatted(count, userCount, uniqueUsers, activeWikis);
+		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
+				.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
+		notificationPort.send(message, stats);
 		CompletableFuture.runAsync(() -> {
-			String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
-					.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 			String summary = summaryOrStats(event, count, stats);
-			notificationPort.send(message, summary);
+			if (summary == null || summary.isBlank() || summary.equals(stats)) {
+				return;
+			}
+			notificationPort.updateSummary(event.wiki(), event.title(), summary);
 		}, executor);
 	}
 

@@ -218,6 +218,10 @@
 			white-space: pre-line;
 		}
 
+		.summary.is-updated {
+			animation: summary-in 0.45s ease;
+		}
+
 		time, .wiki { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 		.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 		.bot-tag {
@@ -239,6 +243,11 @@
 			to { box-shadow: inset 2px 0 0 rgba(126, 200, 195, 0.35); }
 		}
 
+		@keyframes summary-in {
+			from { opacity: 0.35; }
+			to { opacity: 1; }
+		}
+
 		@keyframes glow-global {
 			from { box-shadow: inset 2px 0 0 var(--global), 0 0 0 1px rgba(226, 161, 90, 0.5); }
 			to { box-shadow: inset 2px 0 0 rgba(226, 161, 90, 0.35); }
@@ -252,7 +261,7 @@
 		}
 
 		@media (prefers-reduced-motion: reduce) {
-			.pulse::after, .watch li.fresh { animation: none; }
+			.pulse::after, .watch li.fresh, .summary.is-updated { animation: none; }
 		}
 	</style>
 </head>
@@ -874,6 +883,31 @@
 			} else {
 				engine.playChime(data.title);
 			}
+		});
+		source.addEventListener("summary", (event) => {
+			const data = JSON.parse(event.data);
+			if (typeof data.summary !== "string" || !data.summary.trim()) {
+				return;
+			}
+			const cards = signals.querySelectorAll("li");
+			let target = null;
+			for (const card of cards) {
+				const heading = card.querySelector("h3");
+				if (heading && heading.textContent === data.title) {
+					target = card;
+					break;
+				}
+			}
+			if (!target) {
+				target = cards[0] || null;
+			}
+			const note = target ? target.querySelector(".summary") : null;
+			if (!note) {
+				return;
+			}
+			note.textContent = data.summary.trim();
+			note.classList.remove("is-updated");
+			window.requestAnimationFrame(() => note.classList.add("is-updated"));
 		});
 		source.addEventListener("burst", (event) => {
 			const data = JSON.parse(event.data);

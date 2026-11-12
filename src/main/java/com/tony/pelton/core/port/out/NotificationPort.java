@@ -15,4 +15,10 @@ public interface NotificationPort {
 		send(message);
 	}
 
+	/**
+	 * 이미 보낸 속보의 관찰 카드 요약을 나중에 갱신한다.
+	 */
+	default void updateSummary(String wiki, String title, String summary) {
+	}
+
 }

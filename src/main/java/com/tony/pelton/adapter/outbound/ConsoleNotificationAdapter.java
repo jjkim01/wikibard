@@ -33,6 +33,14 @@ public class ConsoleNotificationAdapter implements NotificationPort {
 		soundscapeSseBroadcaster.broadcastBurst(level, field(message, "문서="), field(message, "위키="), message, note);
 	}
 
+	@Override
+	public void updateSummary(String wiki, String title, String summary) {
+		if (summary == null || summary.isBlank()) {
+			return;
+		}
+		soundscapeSseBroadcaster.broadcastSummary(wiki, title, summary.strip());
+	}
+
 	private static String levelOf(String message) {
 		if (message == null) {
 			return null;

@@ -51,23 +51,59 @@ public class BurstSummaryKafkaConsumer {
 		}
 		long waitMs = System.currentTimeMillis() - task.triggeredAt();
 		log.info("[BURST-TASK-QUEUE] wait={}ms title={}", waitMs, task.title());
+		notificationPort.updateStatus(task.wiki(), task.title(), "PROCESSING");
 		ArticleSummaryResult result = measure(task);
 		notificationPort.updateSummary(task.wiki(), task.title(), result.text(), result.totalElapsedMs());
 	}
 
 	private ArticleSummaryResult measure(BurstTask task) {
+		ArticleSummaryResult first = attempt(task);
+		if (usable(first)) {
+			return first;
+		}
+		if (!pause()) {
+			return fallback(task, first);
+		}
+		ArticleSummaryResult second = attempt(task);
+		if (usable(second)) {
+			return second;
+		}
+		return fallback(task, second == null ? first : second);
+	}
+
+	private ArticleSummaryResult attempt(BurstTask task) {
 		try {
 			ArticleSummaryResult measured = articleSummaryPort.summarizeMeasured(
 					task.wiki(), task.title(), task.editCount(), List.of(), "");
 			if (measured == null || measured.text() == null || measured.text().isBlank()) {
 				long elapsed = measured == null ? 0L : measured.totalElapsedMs();
-				return new ArticleSummaryResult(task.stats(), elapsed);
+				return new ArticleSummaryResult("", elapsed);
 			}
 			return new ArticleSummaryResult(measured.text().strip(), measured.totalElapsedMs());
 		}
 		catch (RuntimeException ex) {
 			log.warn("속보 요약을 만들지 못했습니다. title={}", task.title(), ex);
-			return new ArticleSummaryResult(task.stats(), 0L);
+			return null;
+		}
+	}
+
+	private static ArticleSummaryResult fallback(BurstTask task, ArticleSummaryResult failed) {
+		long elapsed = failed == null ? 0L : failed.totalElapsedMs();
+		return new ArticleSummaryResult(task.stats(), elapsed);
+	}
+
+	private static boolean usable(ArticleSummaryResult result) {
+		return result != null && result.text() != null && !result.text().isBlank();
+	}
+
+	private static boolean pause() {
+		try {
+			Thread.sleep(1_000L);
+			return true;
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return false;
 		}
 	}
 

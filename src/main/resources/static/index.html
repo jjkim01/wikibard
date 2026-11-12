@@ -223,10 +223,24 @@
 		}
 
 		.latency {
-			margin: 8px 0 0;
+			display: inline-block;
+			margin: 8px 8px 0 0;
 			color: var(--muted);
 			font-size: 12px;
 			letter-spacing: 0.02em;
+		}
+
+		.retry {
+			display: inline-block;
+			margin: 8px 0 0;
+			border: 0;
+			padding: 0;
+			background: transparent;
+			color: var(--muted);
+			font-size: 12px;
+			letter-spacing: 0.02em;
+			text-decoration: underline;
+			cursor: pointer;
 		}
 
 		time, .wiki { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -856,10 +870,26 @@
 				+ " · 언어 " + (langs ? langs[1] : "1");
 		}
 
-		function addSignal(kind, wiki, title, note) {
+		function editCountOf(data) {
+			const message = data.message || "";
+			const count = message.match(/최근 5분 편집=(\d+)회/);
+			if (count) {
+				return Number(count[1]);
+			}
+			const stats = typeof data.summary === "string" ? data.summary : "";
+			const fromStats = stats.match(/최근 5분 (\d+)회/);
+			return fromStats ? Number(fromStats[1]) : 0;
+		}
+
+		function addSignal(kind, wiki, title, note, editCount) {
 			clearEmpty(signals);
 			const item = document.createElement("li");
 			item.className = kind + " fresh";
+			item.dataset.wiki = wiki || "";
+			item.dataset.title = title || "";
+			item.dataset.stats = note || "";
+			item.dataset.editCount = String(editCount || 0);
+			item.dataset.state = "QUEUED";
 			const eyebrow = document.createElement("p");
 			eyebrow.className = "eyebrow";
 			eyebrow.textContent = (kind === "global" ? "여러 언어" : "한 언어") + (wiki ? " · " + wiki : "");
@@ -874,6 +904,73 @@
 			item.append(eyebrow, heading, summary, badge);
 			signals.prepend(item);
 			trim(signals, 8);
+		}
+
+		function findSignal(title) {
+			const cards = signals.querySelectorAll("li");
+			for (const card of cards) {
+				const heading = card.querySelector("h3");
+				if (heading && heading.textContent === title) {
+					return card;
+				}
+			}
+			return cards[0] || null;
+		}
+
+		function badgeOf(card) {
+			let badge = card.querySelector(".latency");
+			if (!badge) {
+				badge = document.createElement("p");
+				badge.className = "latency";
+				const note = card.querySelector(".summary");
+				if (note) {
+					note.insertAdjacentElement("afterend", badge);
+				} else {
+					card.append(badge);
+				}
+			}
+			return badge;
+		}
+
+		function removeRetry(card) {
+			const button = card.querySelector(".retry");
+			if (button) {
+				button.remove();
+			}
+		}
+
+		function ensureRetry(card) {
+			if (card.querySelector(".retry")) {
+				return;
+			}
+			const button = document.createElement("button");
+			button.type = "button";
+			button.className = "retry";
+			button.textContent = "[재시도]";
+			button.addEventListener("click", () => retryBurst(card));
+			badgeOf(card).insertAdjacentElement("afterend", button);
+		}
+
+		function retryBurst(card) {
+			const badge = badgeOf(card);
+			badge.textContent = "(AI 대기 중)";
+			removeRetry(card);
+			card.dataset.state = "QUEUED";
+			const heading = card.querySelector("h3");
+			fetch("/api/stream/burst/retry", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					wiki: card.dataset.wiki || "",
+					title: card.dataset.title || (heading ? heading.textContent : ""),
+					editCount: Number(card.dataset.editCount || 0),
+					stats: card.dataset.stats || ""
+				})
+			}).catch(() => {
+				badge.textContent = "(발행 실패)";
+				card.dataset.state = "FAILED";
+				ensureRetry(card);
+			});
 		}
 
 		const source = new EventSource("/api/stream/events");
@@ -894,24 +991,30 @@
 				engine.playChime(data.title);
 			}
 		});
+		source.addEventListener("summary_status", (event) => {
+			const data = JSON.parse(event.data);
+			const target = findSignal(data.title);
+			if (!target) {
+				return;
+			}
+			const badge = badgeOf(target);
+			if (data.status === "PROCESSING") {
+				target.dataset.state = "PROCESSING";
+				badge.textContent = "(AI 분석 중...)";
+				removeRetry(target);
+			} else if (data.status === "FAILED") {
+				target.dataset.state = "FAILED";
+				badge.textContent = "(발행 실패)";
+				ensureRetry(target);
+			}
+		});
 		source.addEventListener("summary", (event) => {
 			const data = JSON.parse(event.data);
 			console.info(`[속보 요약 완료] ${data.title} (${data.elapsedMs}ms 소요)`);
 			if (typeof data.summary !== "string" || !data.summary.trim()) {
 				return;
 			}
-			const cards = signals.querySelectorAll("li");
-			let target = null;
-			for (const card of cards) {
-				const heading = card.querySelector("h3");
-				if (heading && heading.textContent === data.title) {
-					target = card;
-					break;
-				}
-			}
-			if (!target) {
-				target = cards[0] || null;
-			}
+			const target = findSignal(data.title);
 			const note = target ? target.querySelector(".summary") : null;
 			if (!note) {
 				return;
@@ -920,15 +1023,19 @@
 			const fallback = incoming === note.textContent.trim();
 			note.textContent = incoming;
 			const seconds = Number(data.elapsedMs) / 1000;
-			let badge = target.querySelector(".latency");
-			if (!badge) {
-				badge = document.createElement("p");
-				badge.className = "latency";
-				note.insertAdjacentElement("afterend", badge);
+			const badge = badgeOf(target);
+			if (!fallback && Number.isFinite(seconds)) {
+				target.dataset.state = "DONE";
+				badge.textContent = `(AI 요약 · ${seconds.toFixed(1)}s)`;
+				removeRetry(target);
+			} else if (target.dataset.state === "FAILED") {
+				badge.textContent = "(발행 실패)";
+				ensureRetry(target);
+			} else {
+				target.dataset.state = "FALLBACK";
+				badge.textContent = "(통계 요약)";
+				ensureRetry(target);
 			}
-			badge.textContent = fallback || !Number.isFinite(seconds)
-				? "(통계 요약)"
-				: `(AI 요약 · ${seconds.toFixed(1)}s)`;
 			note.classList.remove("is-updated");
 			window.requestAnimationFrame(() => note.classList.add("is-updated"));
 		});
@@ -937,7 +1044,7 @@
 			const global = data.level === "global";
 			const kind = global ? "global" : "local";
 			addFeedItem(kind, data.wiki, data.title, global ? "여러 언어" : "한 언어", false);
-			addSignal(kind, data.wiki, data.title, watchNote(data));
+			addSignal(kind, data.wiki, data.title, watchNote(data), editCountOf(data));
 			showPulse(kind);
 			if (global) {
 				engine.playGlobalBurst();

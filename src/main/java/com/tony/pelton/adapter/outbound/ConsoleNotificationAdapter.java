@@ -46,6 +46,11 @@ public class ConsoleNotificationAdapter implements NotificationPort {
 		soundscapeSseBroadcaster.broadcastSummary(wiki, title, summary.strip(), elapsedMs);
 	}
 
+	@Override
+	public void updateStatus(String wiki, String title, String status) {
+		soundscapeSseBroadcaster.broadcastStatus(wiki, title, status);
+	}
+
 	private static String levelOf(String message) {
 		if (message == null) {
 			return null;

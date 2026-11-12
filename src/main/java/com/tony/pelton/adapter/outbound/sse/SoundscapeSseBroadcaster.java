@@ -69,6 +69,10 @@ public class SoundscapeSseBroadcaster {
 		send("summary", new SummaryPayload(wiki, title, summary, elapsedMs));
 	}
 
+	public void broadcastStatus(String wiki, String title, String status) {
+		send("summary_status", new SummaryStatusPayload(wiki, title, status));
+	}
+
 	private void send(String eventName, Object payload) {
 		String json;
 		try {
@@ -107,6 +111,9 @@ public class SoundscapeSseBroadcaster {
 	}
 
 	private record SummaryPayload(String wiki, String title, String summary, long elapsedMs) {
+	}
+
+	private record SummaryStatusPayload(String wiki, String title, String status) {
 	}
 
 }

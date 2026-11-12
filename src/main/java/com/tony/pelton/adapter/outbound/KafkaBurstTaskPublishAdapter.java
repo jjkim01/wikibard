@@ -3,6 +3,7 @@ package com.tony.pelton.adapter.outbound;
 import com.tony.pelton.config.KafkaConfig;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.NotificationPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -21,9 +22,15 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 
 	private final ObjectMapper objectMapper;
 
-	public KafkaBurstTaskPublishAdapter(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper) {
+	private final NotificationPort notificationPort;
+
+	public KafkaBurstTaskPublishAdapter(
+			KafkaTemplate<String, String> kafkaTemplate,
+			ObjectMapper objectMapper,
+			NotificationPort notificationPort) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
+		this.notificationPort = notificationPort;
 	}
 
 	@Override
@@ -33,13 +40,19 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 			kafkaTemplate.send(KafkaConfig.BURST_SUMMARY_TOPIC, task.wiki() + ":" + task.title(), value)
 					.whenComplete((result, ex) -> {
 						if (ex != null) {
-							log.warn("속보 요약 작업을 발행하지 못했습니다. title={}", task.title(), ex);
+							fail(task, ex);
 						}
 					});
 		}
 		catch (RuntimeException ex) {
-			log.warn("속보 요약 작업을 발행하지 못했습니다. title={}", task.title(), ex);
+			fail(task, ex);
 		}
+	}
+
+	private void fail(BurstTask task, Throwable ex) {
+		log.warn("속보 요약 작업을 발행하지 못했습니다. title={}", task.title(), ex);
+		notificationPort.updateStatus(task.wiki(), task.title(), "FAILED");
+		notificationPort.updateSummary(task.wiki(), task.title(), task.stats(), 0L);
 	}
 
 }

@@ -29,4 +29,10 @@ public interface NotificationPort {
 		updateSummary(wiki, title, summary);
 	}
 
+	/**
+	 * 관찰 카드의 요약 진행 상태를 갱신한다.
+	 */
+	default void updateStatus(String wiki, String title, String status) {
+	}
+
 }

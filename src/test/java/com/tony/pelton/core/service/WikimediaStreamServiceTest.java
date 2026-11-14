@@ -1,5 +1,6 @@
 package com.tony.pelton.core.service;
 
+import com.tony.pelton.adapter.outbound.InMemoryCooldownAdapter;
 import com.tony.pelton.adapter.outbound.InMemoryWindowStateAdapter;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
@@ -31,7 +32,7 @@ class WikimediaStreamServiceTest {
 	void setUp() {
 		notifications = new RecordingNotificationPort();
 		clock = new MutableClock(START);
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications, task -> {
+		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, task -> {
 		}, clock);
 	}
 
@@ -181,6 +182,7 @@ class WikimediaStreamServiceTest {
 		};
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
+				new InMemoryCooldownAdapter(),
 				recording,
 				tasks::add,
 				Clock.systemUTC());
@@ -220,6 +222,7 @@ class WikimediaStreamServiceTest {
 		};
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
+				new InMemoryCooldownAdapter(),
 				recording,
 				tasks::add,
 				Clock.systemUTC());

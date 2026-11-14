@@ -4,13 +4,13 @@ import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowCounts;
 import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
 import java.time.Clock;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
@@ -29,20 +29,22 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final WindowStateStorePort windowStateStorePort;
 
+	private final CooldownPort cooldownPort;
+
 	private final NotificationPort notificationPort;
 
 	private final BurstTaskPublishPort burstTaskPublishPort;
 
 	private final Clock clock;
 
-	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
-
 	public WikimediaStreamService(
 			WindowStateStorePort windowStateStorePort,
+			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
 			BurstTaskPublishPort burstTaskPublishPort,
 			Clock clock) {
 		this.windowStateStorePort = windowStateStorePort;
+		this.cooldownPort = cooldownPort;
 		this.notificationPort = notificationPort;
 		this.burstTaskPublishPort = burstTaskPublishPort;
 		this.clock = clock;
@@ -71,7 +73,6 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 		long count = counts.edits();
 		if (count < BURST_THRESHOLD) {
-			cooldownUntil.computeIfPresent(key, (ignored, until) -> until <= now ? null : until);
 			return;
 		}
 		long uniqueUsers = counts.uniqueUsers();
@@ -83,7 +84,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		if (userCount == 0) {
 			return;
 		}
-		if (!tryAcquireCooldown(key, now)) {
+		if (!cooldownPort.tryAcquire(cooldownKey(event), now, COOLDOWN_MILLIS)) {
 			return;
 		}
 
@@ -104,16 +105,8 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		return "[ℹ️ 위키 속보]";
 	}
 
-	private boolean tryAcquireCooldown(String key, long now) {
-		boolean[] acquired = {false};
-		cooldownUntil.compute(key, (ignored, until) -> {
-			if (until == null || until <= now) {
-				acquired[0] = true;
-				return now + COOLDOWN_MILLIS;
-			}
-			return until;
-		});
-		return acquired[0];
+	private static String cooldownKey(WikimediaChangeEvent event) {
+		return "wiki:burst:cooldown:" + event.wiki() + ":" + event.title();
 	}
 
 	private static String windowKey(WikimediaChangeEvent event) {

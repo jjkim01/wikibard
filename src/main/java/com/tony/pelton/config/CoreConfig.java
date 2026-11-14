@@ -2,6 +2,7 @@ package com.tony.pelton.config;
 
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 import com.tony.pelton.core.service.WikimediaStreamService;
@@ -16,10 +17,11 @@ public class CoreConfig {
 	@Bean(name = "wikimediaStreamUseCase")
 	public WikimediaStreamUseCase wikimediaStreamUseCase(
 			WindowStateStorePort windowStateStorePort,
+			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
 			BurstTaskPublishPort burstTaskPublishPort,
 			Clock clock) {
-		return new WikimediaStreamService(windowStateStorePort, notificationPort, burstTaskPublishPort, clock);
+		return new WikimediaStreamService(windowStateStorePort, cooldownPort, notificationPort, burstTaskPublishPort, clock);
 	}
 
 }

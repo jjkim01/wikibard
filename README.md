@@ -28,14 +28,14 @@
 - **Kafka 파티셔닝과 실패 처리**: 편집 이벤트를 `wiki:title` 키로 파티셔닝하고, LLM 요약은 단일 파티션 큐에서 한 건씩 처리합니다. 실패는 `DefaultErrorHandler`가 제한된 횟수만 재시도한 뒤 `.DLT` 토픽에 남기고, 역직렬화·검증 오류는 재시도 없이 바로 보냅니다.
 - **Redis 원자 연산**: 5분 슬라이딩 윈도우의 기록·정리·카운트를 Lua 스크립트 하나로 실행하고, 쿨다운은 `SET NX PX`로 인스턴스 사이에 공유합니다.
 - **끊기는 외부 스트림 다루기**: 서버가 약 15분마다 끊는 Wikimedia SSE(출처: wikitech EventStreams 문서)를 `Last-Event-ID`로 이어 받고, 연속 실패만 세는 백오프로 재연결합니다.
-- **측정으로 원인을 좁히는 개발**: 구간별 지연을 로그로 나눠 재서 60초 타임아웃의 원인을 LLM 추론 구간으로 좁혔습니다. 공급자를 바꾼 뒤 다시 재서, 이제는 위키 API 호출이 LLM과 비슷한 비중이라는 것을 확인했습니다.
+- **측정으로 원인을 좁히는 개발**: 구간별 지연을 로그로 나눠 재서 60초 타임아웃의 원인을 LLM 추론 구간으로 좁혔습니다. 공급자를 바꾼 뒤 다시 재서, 이제는 위키 API 호출이 LLM과 비슷한 비중이라는 것을 확인했습니다. 요약 결과, 재시도·DLT, 수집량은 Micrometer 지표로 `/actuator/metrics`에 노출합니다.
 
 | 지표 | 값 | 조건 |
 | :--- | :--- | :--- |
 | 요약 1회 합계 | 중앙값 2.23s (1.69–3.18s) | 2026-11-14 16:03–17:58 KST, 로컬 macOS, Groq `openai/gpt-oss-120b`, n=38 |
 | LLM 구간 | 31.7–60.0s → 중앙값 1.12s | NVIDIA NIM(2026-11-12, n=6) → Groq(2026-11-14, n=38) |
 | 요약 큐 대기 | 중앙값 9ms (3–49ms) | 2026-11-14, 로컬 macOS, n=40 |
-| 이벤트당 Redis 왕복 | 8 → 1 (속보 아닌 편집), 14 → 2 (속보를 여는 편집) | `RedisRoundTripIT`, 템플릿 명령 호출 수, 2026-11-14 |
+| 이벤트당 Redis 왕복 | 8 → 1 (속보 아닌 사람 편집), 14 → 2 (속보를 여는 편집) | `RedisRoundTripIT`, 템플릿 명령 호출 수, 2026-11-14 |
 
 지연 수치는 로컬 실행 로그에서 뽑았습니다. Redis 왕복은 위 표의 테스트에서 센 템플릿 호출 수입니다. 로그 파일은 저장소에 넣지 않았습니다(`logs/`는 gitignore).
 
@@ -75,6 +75,7 @@ export GROQ_API_KEY=...
 
 - 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1), 각각의 DLT(`.DLT`, 원본과 같은 파티션 수)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
 - 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관). 테스트는 이 파일에 쓰지 않습니다.
+- 실행 중 지표는 `http://localhost:8080/actuator/metrics`에서 봅니다(노출 범위: `health`, `metrics`).
 - Wikimedia 수집은 `pelton.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
 
 ## 아키텍처
@@ -213,7 +214,7 @@ flowchart LR
 
 **증상**: 2026-11-14 16:15:30 KST 로컬 로그에 `DecodingException: ... Cannot map null into type boolean`이 찍히고 Wikimedia SSE 연결이 끊겼습니다.
 
-**원인**: DTO의 `bot` 필드가 원시 `boolean`이었습니다. 스펙상 필수가 아닌 이 필드가 `null`로 오자 디코딩이 실패했고, 그 실패가 Flux 전체의 에러가 되어 `retryWhen`이 스트림을 통째로 다시 연결했습니다. `Last-Event-ID`를 쓰지 않으므로 재연결 사이의 이벤트는 받지 못합니다.
+**원인**: DTO의 `bot` 필드가 원시 `boolean`이었습니다. 스펙상 필수가 아닌 이 필드가 `null`로 오자 디코딩이 실패했고, 그 실패가 Flux 전체의 에러가 되어 `retryWhen`이 스트림을 통째로 다시 연결했습니다. 당시에는 `Last-Event-ID`를 쓰지 않아 재연결 사이의 이벤트를 받지 못했습니다.
 
 **해결 (`97bcab1`)**
 
@@ -264,6 +265,32 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 
 카드에 표시되는 `(AI 요약 · Xs)`는 성공한 시도 1회의 시간입니다. 큐 대기, 실패한 첫 시도, 재시도 전 대기(2초)는 포함하지 않습니다.
 
+### 실행 중 지표
+
+지표는 이름과 태그 조합을 시작할 때 0으로 등록합니다. 태그에는 문서 제목, 위키, 사용자를 넣지 않습니다.
+
+| 이름 | 종류 | 태그 | 의미 |
+| :--- | :--- | :--- | :--- |
+| `pelton.summary.outcome` | Counter | `result` = `ai` / `stats_empty` / `stats_exhausted` / `stats_publish_failed` | 요약 작업 하나가 끝난 방식 |
+| `pelton.summary.duration` | Timer | 없음 | AI 요약 성공 1회의 소요 |
+| `pelton.summary.queue.wait` | Timer | 없음 | 요약 큐 대기 |
+| `pelton.kafka.delivery.failures` | Counter | `topic` = `wiki-recentchange` / `wiki-burst-summary` | 에러 핸들러 재시도 리스너 호출 1회 |
+| `pelton.kafka.dlt` | Counter | `topic` = 위 두 원본 토픽 | DLT 발행이 성공한 레코드 |
+| `pelton.ingest.events` | Counter | `result` = `published` / `filtered` / `parse_failed` | 수집 이벤트를 발행·제외·파싱 실패로 구분 |
+| `pelton.ingest.publish.failures` | Counter | 없음 | 수집 Kafka 발행 콜백의 실패. `published`와 따로 셉니다 |
+| `pelton.ingest.sse.connections` | Counter | 없음 | SSE 연결마다 첫 이벤트를 받은 횟수 |
+| `pelton.consume.events` | Counter | `result` = `article` / `skipped` | 본문 편집을 코어까지 처리한 횟수와, 본문이 아니어서 건너뛴 횟수 |
+
+요약 성공률은 `ai` / (`ai` + `stats_empty` + `stats_exhausted` + `stats_publish_failed`)이고, 통계 폴백 비율은 1 − 성공률입니다. 수집 처리량은 두 시점의 `pelton.ingest.events{result=published}` 차이 ÷ 간격(초)입니다.
+
+이 지표로 잰 실행 결과는 아직 없습니다. 앞의 지연 표 값은 로그에서 뽑은 것입니다.
+
+한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 재시도 소진 시 DLT와 `stats_exhausted`가 함께 오르는 것을 `KafkaDeadLetterIT`로 확인합니다. 수집의 발행·제외·파싱 실패와 소비의 본문·건너뜀은 `WikimediaSseAdapterTest`, `WikimediaKafkaConsumerTest`로 확인합니다.
+
+```bash
+curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
+```
+
 ## 테스트
 
 ```bash
@@ -276,9 +303,10 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
 | `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`, `InMemoryCooldownAdapter`, 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
-| `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답의 즉시 통계 폴백, 요약 불가 예외 전파, 잘못된 JSON, 빈 페이로드, 소진 후 통계 폴백 | 가짜 포트로 단위 테스트 | 6 |
-| `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 코어를 부르지 않음 | 단위 테스트 | 2 |
-| `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 발행하지 않음 | 단위 테스트 + JDK `HttpServer` 스텁 | 5 |
+| `BurstSummaryKafkaConsumerTest` | 요약 성공(`ai`)과 소요·큐 대기, 빈 응답의 즉시 통계 폴백(`stats_empty`), 요약 불가 예외는 outcome 없음, 잘못된 JSON, 빈 페이로드, 소진 후 통계 폴백(`stats_exhausted`) | 가짜 포트와 `SimpleMeterRegistry`로 단위 테스트 | 7 |
+| `KafkaBurstTaskPublishAdapterTest` | 발행 실패 시 통계 폴백과 `stats_publish_failed` | 단위 테스트 | 1 |
+| `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 `skipped`, 본문 편집은 `article`이고 코어를 한 번 부름 | 단위 테스트 | 3 |
+| `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기와 `published`·연결 수, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 `filtered`, JSON이 아니면 `parse_failed` | 단위 테스트 + JDK `HttpServer` 스텁 | 6 |
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
 | `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같음 | Spring 없이 단위 테스트 | 1 |
 | `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 11 |
@@ -288,8 +316,8 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 | `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
-| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT, 시도 2회(재시도 1회) 후 DLT와 오프셋 진행, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
-| `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 1 |
+| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT와 outcome 없음, 시도 2회(재시도 1회) 후 DLT·`stats_exhausted`·`ai`·`delivery.failures`, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
+| `PeltonApplicationTests` | 스프링 컨텍스트 로딩, `/actuator/metrics`의 요약 결과·소비 지표 | `@SpringBootTest(webEnvironment = RANDOM_PORT)`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 2 |
 
 아직 다루지 않는 범위:
 
@@ -307,7 +335,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 - **카드 매칭 (코드상 가능성, 재현 전)**: 버스트 제목을 메시지 문자열의 쉼표 앞까지로 읽고, 브라우저는 제목만으로 카드를 찾다가 못 찾으면 맨 위 카드를 고릅니다. 제목에 쉼표가 있거나 같은 제목이 다른 위키에 있으면 요약이 다른 카드에 붙을 수 있습니다.
 - **위키 필터**: 수집 단계에서 `*.wikipedia.org`만 남깁니다(테스트 위키 제외).
 - **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
-- **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
+- **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Actuator `metrics`도 인증 없이 열려 있습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
 - **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
 
 **다음 단계 (2026-11 기준)**
@@ -318,7 +346,8 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 - [x] Redis 윈도우를 Lua 스크립트로 원자화 (`2a48e0d`), 쿨다운을 `SET NX PX`로 이동 (`3136b52`)
 - [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`269e87e`)
 - [x] Testcontainers로 Kafka·Redis 통합 테스트 (`9ce4df6`)
-- [ ] 요약 성공률과 통계 폴백 비율, 수집 처리량 측정
+- [x] 요약 결과·Kafka 재시도·DLT·수집량 지표를 Actuator로 노출 (`d0762c7`, `b60fea5`)
+- [ ] 요약 성공률, 통계 폴백 비율, 수집 처리량 실측
 - [ ] 쉼표가 들어간 제목·같은 제목 다른 위키에서의 카드 매칭
 
 ## 참고
@@ -333,6 +362,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 | 상태 저장 | Redis 7 (ZSET 슬라이딩 윈도우, `StringRedisTemplate`) |
 | 수집 | Spring WebClient SSE + Reactor `Retry.backoff` 재연결 |
 | 브라우저 전송 | Servlet `SseEmitter` |
+| 관측 | Spring Boot Actuator, Micrometer |
 | LLM | Groq OpenAI 호환 API, 기본 모델 `openai/gpt-oss-120b` (`GROQ_AI_MODEL`로 변경 가능) |
 | 프론트엔드 | 정적 `index.html`, HTML5 Canvas, Howler.js(Web Audio) |
 | 빌드 | Gradle Wrapper |

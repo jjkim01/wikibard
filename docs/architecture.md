@@ -34,7 +34,7 @@ flowchart TD
 
 수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 먼저 보낸 뒤, 요약 작업을 `wiki-burst-summary`(파티션 1, 복제 1)에 넣습니다. 요약 컨슈머가 그 작업을 한 건씩 처리합니다.
 
-원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. `server_name`이 `*.wikipedia.org`가 아니면 수집 단계에서 버리고 Kafka에 넣지 않습니다. `test.wikipedia.org`와 `test2.wikipedia.org`도 버립니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5, `transientErrors(true)`)로 재연결합니다. 백오프는 연속 실패 횟수 기준이라, 이벤트를 받은 뒤의 끊김은 다시 1초부터입니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서). 재연결에 성공하면 `[SSE] 연결됨`을 한 줄 남기고, `Last-Event-ID`로 이어 받습니다. `pelton.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
+원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. `server_name`이 `*.wikipedia.org`가 아니면 수집 단계에서 버리고 Kafka에 넣지 않습니다. `test.wikipedia.org`와 `test2.wikipedia.org`도 버립니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5, `transientErrors(true)`)로 재연결합니다. 백오프는 연속 실패 횟수 기준이라, 이벤트를 받은 뒤의 끊김은 다시 1초부터입니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서). 첫 연결은 `[SSE] 연결됨`, 그 뒤는 `[SSE] 재연결됨 reconnect={k}`(k는 재연결 횟수, 1부터)를 남기고, `Last-Event-ID`로 이어 받습니다. `pelton.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
 
 ---
 
@@ -145,6 +145,18 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 
 프레임워크 기본 재시도 불가 예외(`DeserializationException`, `ClassCastException` 등)는 그대로입니다. 파티션 수는 원본과 같습니다.
 
+### 3.7 지표
+
+미터 이름과 태그는 [실행 중 지표](../README.md#실행-중-지표)에 있습니다. 기록 위치는 다음과 같습니다.
+
+- `BurstSummaryKafkaConsumer.consume`은 큐 대기를 기록하고, 빈 요약이면 `stats_empty`, 성공이면 `ai`와 소요를 기록합니다. `SummaryUnavailableException`이면 outcome을 남기지 않습니다. `giveUp`은 작업을 읽었을 때만 `updateSummary` 전에 `stats_exhausted`를 기록합니다.
+- `KafkaBurstTaskPublishAdapter.fail`은 `stats_publish_failed`를 기록합니다.
+- `KafkaErrorHandlingConfig`의 재시도 리스너는 `pelton.kafka.delivery.failures`를, recoverer는 `deadLetter.accept`가 예외 없이 끝난 뒤에 `pelton.kafka.dlt`를 올린 다음 `giveUp`을 부릅니다. 위 두 토픽이 아니면 태그를 만들지 않습니다.
+- `WikimediaSseAdapter.dispatch`는 `send`를 호출하면 `published`, 위키백과가 아니면 `filtered`, 파싱 예외면 `parse_failed`입니다. 발행 콜백이 실패하면 `pelton.ingest.publish.failures`를 따로 올립니다. 연결의 첫 이벤트에서 `pelton.ingest.sse.connections`를 올립니다. 빈 본문은 세지 않습니다.
+- `WikimediaKafkaConsumer.consume`은 본문이 아니면 `skipped`, `process`가 예외 없이 끝나면 `article`입니다.
+
+한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 수동 재시도로 다시 넣은 작업은 새 작업으로 셉니다.
+
 ---
 
 ## 4. 패키지
@@ -167,7 +179,7 @@ com.tony.pelton
 │                       ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
 │       ├── ai          SpringAiSummaryAdapter
 │       └── sse         SoundscapeSseBroadcaster
-└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig
+└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig, PeltonMeters, PeltonMetricsConfig
 
 src/main/resources/redis
 ├── window_observe.lua

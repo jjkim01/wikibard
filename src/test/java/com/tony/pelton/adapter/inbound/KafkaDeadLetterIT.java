@@ -1,0 +1,174 @@
+package com.tony.pelton.adapter.inbound;
+
+import com.tony.pelton.config.KafkaConfig;
+import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.port.out.ArticleSummaryPort;
+import com.tony.pelton.core.port.out.ArticleSummaryResult;
+import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.SummaryUnavailableException;
+import com.tony.pelton.support.TestcontainersConfiguration;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.Header;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@SpringBootTest
+@ActiveProfiles("test")
+@Import(TestcontainersConfiguration.class)
+@Tag("integration")
+class KafkaDeadLetterIT {
+
+	private static final String STATS = "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1";
+
+	@MockitoBean
+	private ArticleSummaryPort articleSummaryPort;
+
+	@MockitoBean
+	private NotificationPort notificationPort;
+
+	@Autowired
+	private BurstTaskPublishPort burstTaskPublishPort;
+
+	@Autowired
+	private Clock clock;
+
+	@Autowired
+	private KafkaTemplate<String, String> kafkaTemplate;
+
+	@Autowired
+	private ConsumerFactory<String, String> consumerFactory;
+
+	@Autowired
+	private KafkaAdmin kafkaAdmin;
+
+	@Test
+	void sendsAMalformedSummaryTaskStraightToTheDlt() throws Exception {
+		String key = "enwiki:Malformed-" + UUID.randomUUID();
+		kafkaTemplate.send(KafkaConfig.BURST_SUMMARY_TOPIC, key, "not-json").get(10, TimeUnit.SECONDS);
+
+		ConsumerRecord<String, String> dead = pollForKey(KafkaConfig.BURST_SUMMARY_DLT, key);
+		assertNotNull(dead);
+		String cause = headerText(dead, KafkaHeaders.DLT_EXCEPTION_CAUSE_FQCN);
+		assertNotNull(cause, headerText(dead, KafkaHeaders.DLT_EXCEPTION_FQCN));
+		assertTrue(cause.contains("tools.jackson"), cause);
+		verify(articleSummaryPort, never()).summarizeMeasured(any(), any(), anyLong(), any(), any());
+	}
+
+	@Test
+	void retriesThenDeadLettersAndMovesOn() throws Exception {
+		String broken = "Broken-" + UUID.randomUUID();
+		String healthy = "Healthy-" + UUID.randomUUID();
+		when(articleSummaryPort.summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any()))
+				.thenThrow(new SummaryUnavailableException(new IllegalStateException("timeout")));
+		when(articleSummaryPort.summarizeMeasured(eq("enwiki"), eq(healthy), anyLong(), any(), any()))
+				.thenReturn(new ArticleSummaryResult("원인\n전말", 1200L));
+
+		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis()));
+		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis()));
+
+		verify(articleSummaryPort, timeout(30_000).times(2))
+				.summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any());
+		ConsumerRecord<String, String> dead = pollForKey(KafkaConfig.BURST_SUMMARY_DLT, "enwiki:" + broken);
+		assertNotNull(dead);
+		long originalOffset = headerLong(dead, KafkaHeaders.DLT_ORIGINAL_OFFSET);
+		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
+		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(healthy), eq("원인\n전말"), anyLong());
+		assertTrue(awaitCommittedOffset(originalOffset + 1L));
+	}
+
+	@Test
+	void sendsAMalformedRecentChangeToItsDlt() throws Exception {
+		String key = "recent-" + UUID.randomUUID();
+		int partition = kafkaTemplate.send(KafkaConfig.WIKI_RECENTCHANGE_TOPIC, key, "not-json")
+				.get(10, TimeUnit.SECONDS)
+				.getRecordMetadata()
+				.partition();
+
+		ConsumerRecord<String, String> dead = pollForKey(KafkaConfig.WIKI_RECENTCHANGE_DLT, key);
+		assertNotNull(dead);
+		assertTrue(dead.partition() == partition);
+	}
+
+	private ConsumerRecord<String, String> pollForKey(String topic, String key) {
+		long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+		try (Consumer<String, String> consumer = consumerFactory.createConsumer("dlt-it-" + UUID.randomUUID(), "dlt")) {
+			consumer.subscribe(List.of(topic));
+			while (System.nanoTime() < deadline) {
+				ConsumerRecords<String, String> records = consumer.poll(Duration.ofMillis(500));
+				for (ConsumerRecord<String, String> record : records) {
+					if (key.equals(record.key())) {
+						return record;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	private boolean awaitCommittedOffset(long minimum) throws Exception {
+		long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+		TopicPartition partition = new TopicPartition(KafkaConfig.BURST_SUMMARY_TOPIC, 0);
+		try (AdminClient admin = AdminClient.create(kafkaAdmin.getConfigurationProperties())) {
+			while (System.nanoTime() < deadline) {
+				Map<TopicPartition, OffsetAndMetadata> offsets = admin
+						.listConsumerGroupOffsets("pelton-burst-summary-group")
+						.partitionsToOffsetAndMetadata()
+						.get(5, TimeUnit.SECONDS);
+				OffsetAndMetadata committed = offsets.get(partition);
+				if (committed != null && committed.offset() >= minimum) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static String headerText(ConsumerRecord<?, ?> record, String name) {
+		Header header = record.headers().lastHeader(name);
+		if (header == null || header.value() == null) {
+			return null;
+		}
+		return new String(header.value(), StandardCharsets.UTF_8);
+	}
+
+	private static long headerLong(ConsumerRecord<?, ?> record, String name) {
+		Header header = record.headers().lastHeader(name);
+		assertNotNull(header);
+		return ByteBuffer.wrap(header.value()).getLong();
+	}
+
+}

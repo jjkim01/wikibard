@@ -5,6 +5,8 @@ import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.WindowCounts;
+import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
 import java.time.Clock;
@@ -55,27 +57,28 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		long now = clock.millis();
 		long from = now - WINDOW_MILLIS;
 		String key = windowKey(event);
-		String member = memberOf(event, now);
+		WindowCounts counts = windowStateStorePort.observe(new WindowObservation(
+				key,
+				botWindowKey(event),
+				userWindowKey(event),
+				globalWindowKey(event),
+				now,
+				from,
+				memberOf(event, now),
+				event.user(),
+				event.wiki(),
+				event.bot()));
 
-		windowStateStorePort.record(key, now, member);
-		if (event.bot()) {
-			windowStateStorePort.record(botWindowKey(event), now, member);
-		}
-		String userKey = userWindowKey(event);
-		windowStateStorePort.record(userKey, now, event.user());
-		String globalKey = globalWindowKey(event);
-		windowStateStorePort.record(globalKey, now, event.wiki());
-
-		long count = windowStateStorePort.countBetween(key, from, now);
+		long count = counts.edits();
 		if (count < BURST_THRESHOLD) {
 			cooldownUntil.computeIfPresent(key, (ignored, until) -> until <= now ? null : until);
 			return;
 		}
-		long uniqueUsers = windowStateStorePort.countBetween(userKey, from, now);
+		long uniqueUsers = counts.uniqueUsers();
 		if (uniqueUsers < UNIQUE_EDITOR_THRESHOLD) {
 			return;
 		}
-		long botCount = windowStateStorePort.countBetween(botWindowKey(event), from, now);
+		long botCount = counts.botEdits();
 		long userCount = Math.max(0L, count - botCount);
 		if (userCount == 0) {
 			return;
@@ -84,7 +87,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 			return;
 		}
 
-		long activeWikis = windowStateStorePort.countBetween(globalKey, from, now);
+		long activeWikis = counts.activeWikis();
 		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d · 언어 %d"
 				.formatted(count, userCount, uniqueUsers, activeWikis);
 		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"

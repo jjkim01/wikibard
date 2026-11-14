@@ -50,12 +50,12 @@ class RedisRoundTripIT {
 
 	@Test
 	void countsRoundTripsForAQuietHumanEdit() {
-		assertRoundTrips("a", 8, edit(title(), "ann", false, "a-1"));
+		assertRoundTrips("a", 1, edit(title(), "ann", false, "a-1"));
 	}
 
 	@Test
 	void countsRoundTripsForAQuietBotEdit() {
-		assertRoundTrips("b", 10, edit(title(), "bot", true, "b-1"));
+		assertRoundTrips("b", 1, edit(title(), "bot", true, "b-1"));
 	}
 
 	@Test
@@ -63,7 +63,7 @@ class RedisRoundTripIT {
 		String title = title();
 		service.process(edit(title, "ann", false, "c-1"));
 		service.process(edit(title, "bea", false, "c-2"));
-		assertRoundTrips("c", 14, edit(title, "ann", false, "c-3"));
+		assertRoundTrips("c", 1, edit(title, "ann", false, "c-3"));
 	}
 
 	@Test
@@ -72,7 +72,7 @@ class RedisRoundTripIT {
 		service.process(edit(title, "ann", false, "d-1"));
 		service.process(edit(title, "bea", false, "d-2"));
 		service.process(edit(title, "ann", false, "d-3"));
-		assertRoundTrips("d", 12, edit(title, "bea", false, "d-4"));
+		assertRoundTrips("d", 1, edit(title, "bea", false, "d-4"));
 	}
 
 	private void assertRoundTrips(String scenario, int expected, WikimediaChangeEvent event) {

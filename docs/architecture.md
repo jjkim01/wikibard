@@ -1,155 +1,174 @@
 # 펠톤 (Pelton) 아키텍처 안내서
 
 > **기본 패키지**: `com.tony.pelton`  
-> **기반 기술**: Spring Boot 4.1.2, Java 21, WebFlux, Kafka, Redis, Servlet SSE, Web Audio, Spring AI, Groq LPU
+> **기반 기술**: Spring Boot 4.1.2, Java 21, WebFlux, Kafka, Redis, Servlet SSE, Web Audio, Spring AI
 
 ---
 
 ## 1. 프로젝트 소개
 
-펠톤(Pelton)은 폭포수의 높은 낙차와 수압을 회전 에너지로 변환하는 '펠톤 수차'에서 착안한 실시간 분산 스트리밍 관제 시스템입니다.
+펠톤은 위키미디어 `recentchange` 스트림을 받아, 최근 5분 편집이 몰린 문서를 속보로 판정하는 로컬 관제 시스템입니다.
 
-전 세계 위키미디어 백과사전에서 쏟아지는 초당 수십 건의 원시 편집 스트림을 카프카로 1차 완충하고, 레디스 ZSET 슬라이딩 윈도우로 편집 가속도를 실시간 연산합니다. 이 가속도는 브라우저에서 **4단계 앰비언트 사운드스케이프(BGM)**로 청각화되며, 편집이 폭증한 속보 문서는 카프카 비동기 단일 작업 큐를 거쳐 **Spring AI 및 Groq 초고속 추론 엔진이 2줄 속보로 자동 요약**하여 관제 대시보드에 실시간 브로드캐스트합니다.
+수집은 WebClient SSE로 하고 Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 먼저 보낸 다음, 요약 작업을 `wiki-burst-summary`(파티션 1, 복제 1)에 넣습니다. 요약 컨슈머가 그 작업을 한 건씩 처리합니다.
+
+구간별 소요 시간과 큐 대기 시간의 숫자는 이 문서에 적지 않습니다. 실행 중 로그 `[BURST-PERF]`, `[BURST-TASK-QUEUE]`와 루트 README의 측정 절을 봅니다.
 
 ---
 
-## 2. 핵심 데이터 파이프라인 및 감지 규칙
+## 2. 수집과 속보 판정
 
-단순 누적 수치가 아닌 **5분 슬라이딩 윈도우 내 가속도**를 측정합니다.
+창의 시각은 이벤트 필드 `timestamp`가 아닙니다. `WikimediaStreamService.process`가 호출된 시점의 `System.currentTimeMillis()`입니다.
 
-### 2.1 위키미디어 글로벌 실시간 스트림 (Wikimedia EventStreams)
-- **엔드포인트**: `https://stream.wikimedia.org/v2/stream/recentchange`
-- **수집 및 완충**: WebClient SSE 수신 후 카프카 토픽(`wiki-recentchange`, 파티션 3개)에 적재.
-- **1차 필터링**: 위키 식별자가 `wiki`로 끝나는 백과사전 본문(`namespace == 0`)의 `edit` / `new`만 통과 (`wikidatawiki`, `commonswiki` 제외).
-- **속보(버스트) 판정 규칙**:
-  - 같은 위키의 같은 문서에 최근 5분 내 편집 3회 이상 (`count >= 3`)
-  - 고유 편집자 2명 이상 (`uniqueUsers >= 2`)
-  - 사람 편집 최소 1회 이상 포함 (`userCount >= 1`, 봇 단독 작업 제외)
-  - 5분 쿨다운 통과 (동일 문서는 알림 후 5분간 재알림 억제)
-- **글로벌 속보**: 5분 안에 서로 다른 언어판 2곳 이상에서 동일 제목이 수정되면 `[🚨 위키 글로벌 속보]`, 한 언어판이면 `[ℹ️ 위키 속보]`로 구분.
+### 2.1 1차 필터
 
-### 2.2 4단계 사운드 계층화 모델
-브라우저 플레이어(`static/index.html`)는 SSE 이벤트를 네 층의 소리로 변주합니다 (Hatnote 오픈소스 어쿠스틱 음원 이식).
+`WikimediaKafkaConsumer`가 코어에 넘기기 전에 거릅니다.
 
-| 단계 | 의미 | 소리 |
+- `namespace == 0`
+- `type`이 `edit` 또는 `new`
+- 위키 식별자가 `wiki`로 끝남
+- 코드가 이름으로 제외하는 값은 `wikidatawiki`, `commonswiki`뿐
+
+`wiki`로 끝나지만 위 두 이름이 아닌 식별자(예: `metawiki`)는 이 필터를 통과합니다. 필터를 통과한 편집은 코어 판정과 별도로 `SoundscapeSseBroadcaster.broadcastEdit`로 나갑니다. 봇이면 Level 0, 사람이면 Level 1입니다.
+
+### 2.2 속보 조건
+
+같은 위키의 같은 문서에 대해 아래를 순서대로 봅니다. 하나라도 아니면 알리지 않습니다.
+
+- 최근 5분 편집 3회 이상 (`count >= 3`)
+- 최근 5분 고유 편집자 2명 이상. 멤버는 `event.user()`라서 **봇 계정도 고유 편집자 수에 포함**됩니다.
+- 사람 편집 1회 이상. `userCount = count - botCount`이고, 0이면 알리지 않습니다. 이 반환은 쿨다운을 잡기 전입니다.
+- 같은 키의 쿨다운 5분. 쿨다운은 코어의 `ConcurrentHashMap`이라 프로세스 메모리에만 있습니다.
+
+같은 제목이 최근 5분 안에 서로 다른 위키 2곳 이상이면 접두어는 `[🚨 위키 글로벌 속보]`, 아니면 `[ℹ️ 위키 속보]`입니다. 글로벌 키의 멤버는 위키 코드이고, 제목 문자열이 같아야 묶입니다.
+
+판정이 끝나면 `notificationPort.send(message, stats)`로 통계 카드를 보내고, 이어서 `BurstTask`를 발행합니다. 요약 결과는 이 시점의 `send`에 들어가지 않습니다.
+
+### 2.3 사운드
+
+브라우저 `index.html`의 Howler 설정입니다. 사인파나 합성 악기 이름은 쓰지 않습니다.
+
+| 단계 | 이벤트 | 음원 |
 | :--- | :--- | :--- |
-| **Level 0** | 봇 작업 (`bot == true`) | 잔잔한 미니 틱 (A5 880Hz 사인파). 빗소리 같은 백색소음 형성 |
-| **Level 1** | 사람 일반 편집 | 맑고 은은한 C 메이저 펜타토닉 클라비코드/첼레스타 차임 |
-| **Level 2** | 단일 언어 속보 (`local`) | 깊고 울림 있는 오케스트라 현악 스웰 및 공(Gong) |
-| **Level 3** | 글로벌 속보 (`global`) | 묵직한 튜바/호른 저음 브라스 및 엠비언트 펄스 |
+| Level 0 | 봇 편집 | `sounds/clav` 저음량 샘플. 재생 간격은 코드 상수 140ms |
+| Level 1 | 사람 일반 편집 | `sounds/celesta`. 음은 문서 제목 해시 |
+| Level 2 | 단일 언어 속보 `local` | `sounds/swells/swell1.mp3` |
+| Level 3 | 글로벌 속보 `global` | `swells/swell2.mp3`, `swells/swell3.mp3` 중 무작위 |
 
 ---
 
-## 3. 속보 AI 요약 및 카프카 단일 큐 아키텍처
+## 3. 요약 큐
 
-속보가 감지되었을 때 외부 LLM의 속도 한계와 레이턴시가 메인 스트림을 블로킹하지 않도록 **완전 비동기 작업 큐 파이프라인**을 구축했습니다.
+### 3.1 위키 본문
 
-### 3.1 N회 누적 diff 단 1회 수집
-- 속보 판정 시점($N \ge 3$)에 $N$번의 API를 호출하는 비효율을 제거.
-- MediaWiki API에서 시작 리비전(`baseRevId`)과 최신 리비전(`latestRevId`) 사이의 단 1회 `compare` 호출로 $N$회 전체의 **누적 본문 변경점(Cumulative Diff)**을 추출하여 LLM에 주입.
+요약 어댑터는 편집 횟수만큼 diff를 부르지 않습니다. 한 번의 요약 시도에서 MediaWiki API는 최대 2회입니다.
 
-### 3.2 카프카 단일 파티션 직렬 작업 큐 (`wiki-burst-summary`)
-- **버스트 감지 즉시**: 0ms 지연으로 브라우저에 파란 공과 통계 카드를 즉시 발송하고, 작업 메시지를 카프카 토픽(`wiki-burst-summary`, `partitions=1`)으로 발행(Produce).
-- **단일 컨슈머 직렬 소비**: `BurstSummaryKafkaConsumer`가 `concurrency = 1`로 파티션 1개에서 작업을 FIFO 순서대로 1건씩 안전하게 소비.
-- **장점**:
-  - 인메모리 스레드풀 큐와 달리 속보가 폭주해도 카프카 브로커 디스크에 안전하게 Lag로 보존되어 **유실률 0%**.
-  - 외부 LLM의 동시성 제약(동시 1건 호출)을 자바 락이나 세마포어 없이 카프카 파티션 구조 자체로 완벽 보장.
+1. `action=query&prop=revisions`로 리비전 목록 1회 (`rvlimit`는 편집 횟수와 50 중 작은 값)
+2. 가장 오래된 리비전의 `parentid`와 최신 `revid`가 다르면 `action=compare` 1회
 
-### 3.3 초고속 Groq LPU 엔진 연동
-- OpenAI 호환 규격(`https://api.groq.com/openai/v1`)을 사용하는 Groq LPU 인프라 연동.
-- 모델: `openai/gpt-oss-120b` (초당 ~500토큰 고속 추론).
-- 위키 diff 수집 및 AI 요약 전 과정을 **평균 2초 내외로 완결**.
+둘이 같거나 식별자가 없으면 compare는 호출하지 않습니다. compare HTML에서는 추가된 줄만 모아 500자로 자릅니다. 삭제 줄은 넣지 않습니다. 가져온 리비전 N개가 곧 최근 5분 편집과 같다는 보장은 없습니다.
 
-### 3.4 상태 세분화 및 장애 방어 / 수동 재시도 파이프라인
-1. **상태 전이**: `(AI 대기 중)` → 카프카 컨슈머 작업 착수 시 `(AI 분석 중...)` → 완료 시 `(AI 요약 · Xs)`
-2. **자동 경량 재시도**: 1차 요약 실패 시 1초 대기 후 최대 1회 재시도, 실패 시 통계 요약(`task.stats()`)으로 우아하게 폴백(Graceful Fallback).
-3. **수동 재시도 REST API**: 통계로 마감되거나 발행 실패한 카드에 `[재시도]` 버튼 노출. 클릭 시 `POST /api/stream/burst/retry`를 통해 카프카 큐로 재진입.
-4. **정상 셧다운(Graceful Shutdown)**: `SoundscapeSseBroadcaster`의 `@PreDestroy`를 통해 서버 종료 시 활성 SSE 연결을 0.1초 만에 즉시 해제하여 톰캣 셧다운 지연 차단.
+### 3.2 토픽과 컨슈머
+
+`wiki-burst-summary`는 파티션 1, 복제 1입니다. `BurstSummaryKafkaConsumer`의 리스너 그룹은 `pelton-burst-summary-group`이고 `concurrency = 1`입니다. 같은 컨슈머 그룹에서 이 파티션을 읽는 스레드는 하나이므로, 그 그룹 안에서는 LLM 호출이 한 건씩 이어집니다.
+
+Kafka 전달은 at-least-once입니다. 리밸런스나 재시작으로 같은 작업이 다시 처리될 수 있습니다. 자바 락으로 동시 호출을 막지는 않습니다.
+
+요약 작업을 메모리 큐 대신 이 토픽에 둡니다. 앱이 재시작해도 **아직 커밋되지 않은** 작업은 다시 처리할 수 있습니다. 아래는 그 문장이 성립하지 않는 경우입니다.
+
+- `spring.kafka.consumer.auto-offset-reset=latest`라서, 그룹에 커밋된 오프셋이 없으면 시작 이후 메시지만 받습니다.
+- `WikimediaKafkaConsumer`와 요약 컨슈머는 역직렬화 실패를 로그 후 return합니다. 리스너가 예외를 삼키면 컨테이너가 오프셋을 커밋할 수 있습니다.
+- 브로커 토픽 복제는 1입니다.
+- `kafkaTemplate.send`가 실패하면 카드를 `FAILED`로 두고 통계 문구를 다시 보냅니다. 그 작업은 큐에 남지 않으며, 브라우저의 수동 재시도로 다시 넣습니다.
+
+컨슈머는 작업을 꺼낸 뒤 `updateStatus(..., "PROCESSING")`을 보내고 `summarizeMeasured`를 호출합니다. 결과가 비거나 예외이면 1초 대기 후 한 번 더 시도합니다. 그래도 실패하면 `task.stats()`로 `updateSummary`합니다. 큐 대기는 `[BURST-TASK-QUEUE] wait=...ms`로, 리비전·diff·LLM 구간은 `[BURST-PERF]`로 남습니다. 합이 5초 이상이면 warn, 아니면 info입니다. 이 문서에는 그 로그의 대표값을 적지 않습니다.
+
+### 3.3 모델
+
+Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`가 있으면 그것을, 없으면 `NVIDIA_API_KEY`를 씁니다. 키가 없거나 모델 호출이 실패하면 어댑터는 빈 문자열을 돌려 통계 문구로 폴백합니다. 호출 타임아웃 설정은 `spring.ai.openai.timeout=15s`입니다.
+
+### 3.4 카드 상태와 재시도
+
+서버가 SSE로 보내는 상태 값은 `PROCESSING`과 `FAILED`뿐입니다. 이벤트 이름은 `summary_status`입니다. 요약 본문은 `summary` 이벤트의 문구와 `elapsedMs`입니다.
+
+`(AI 대기 중)`, `(AI 분석 중...)`, `(AI 요약 · Xs)`, `(통계 요약)`, `[재시도]`는 브라우저 `index.html`이 정합니다. 수신 문구가 카드에 이미 있는 통계 문구와 같으면 통계 폴백으로 보고 재시도 버튼을 붙입니다.
+
+`POST /api/stream/burst/retry`는 JSON `wiki`, `title`, `editCount`, `stats`로 `BurstTask`를 다시 발행합니다. 인증이나 속도 제한은 없습니다.
+
+### 3.5 종료
+
+`server.shutdown=graceful`이고 `spring.lifecycle.timeout-per-shutdown-phase=15s`입니다. `SoundscapeSseBroadcaster.closeAll`은 `@PreDestroy`에서 등록된 `SseEmitter`를 `complete()`한 뒤 목록을 비웁니다. 장기 SSE가 종료 단계를 붙잡지 않게 하려는 처리이며, 종료에 걸리는 시간을 측정해 둔 값은 없습니다.
 
 ---
 
-## 4. 시스템 구조 (헥사고날 아키텍처)
-
-비즈니스 코어는 순수 자바로 격리되어 있으며, 외부 수집처, 카프카, 레디스, LLM 공급자가 바뀌어도 코어 도메인은 영향을 받지 않습니다.
+## 4. 구조
 
 ```text
-               [ 위키미디어 실시간 인입 ]
-              WikimediaSseAdapter (WebClient)
-                           │
-                           ▼
-              토픽: wiki-recentchange (P=3)
-                           │
-                           ▼
-                 WikimediaKafkaConsumer
-                   │                 │
-                   │                 └─ broadcastEdit(wiki, title, user, bot)
-                   ▼
-         ┌───────────────────────────────┐
-         │          도메인 코어          │  ← 5분 윈도우, 고유 편집자,
-         │   (WikimediaStreamService)    │    사람 편집 여부, 글로벌 판정
-         └───────────────────────────────┘
-             │              │          │
-             ▼              │          ▼
-   RedisWindowStateAdapter  │   KafkaBurstTaskPublishAdapter
-   (ZSET 슬라이딩 윈도우)   │   (wiki-burst-summary 발행)
-                            ▼                  │
-                ConsoleNotificationAdapter     ▼
-                (SSE 즉시 발송: burst)   토픽: wiki-burst-summary (P=1)
-                            │                  │
-                            │                  ▼
-                            │       BurstSummaryKafkaConsumer (C=1)
-                            │                  │
-                            │                  ▼
-                            │        SpringAiSummaryAdapter
-                            │        (MediaWiki Diff + Groq LPU)
-                            │                  │
-                            └──────────────────┘
-                                     │
-                                     ▼ (SSE: summary_status, summary)
-                          SoundscapeSseBroadcaster
-                                     │
-                          GET /api/stream/events
-                          POST /api/stream/burst/retry
-                                     │
-                                     ▼
-                      브라우저 플레이어 (static/index.html)
-                      - 4단계 Web Audio 사운드스케이프
-                      - 2-Panel 실시간 속보 관제 대시보드
+WikimediaSseAdapter (WebClient)
+        │
+        ▼
+wiki-recentchange (파티션 3, 복제 1)
+        │
+        ▼
+WikimediaKafkaConsumer
+        ├─ edit ─► SoundscapeSseBroadcaster     Level 0 / Level 1
+        └─ process
+                WikimediaStreamService          local / global 판정만
+                    ├─ RedisWindowStateAdapter
+                    ├─ ConsoleNotificationAdapter ─ burst ─► SoundscapeSseBroadcaster
+                    └─ KafkaBurstTaskPublishAdapter
+                            │
+                            ▼
+                    wiki-burst-summary (파티션 1, 복제 1)
+                            │
+                            ▼
+                    BurstSummaryKafkaConsumer (concurrency=1)
+                            ├─ SpringAiSummaryAdapter (리비전 + compare, ChatClient)
+                            └─ updateStatus / updateSummary ─► SoundscapeSseBroadcaster
+
+GET  /api/stream/events          SoundscapeController
+POST /api/stream/burst/retry     SoundscapeController → BurstTaskPublishPort
 ```
+
+코어는 Spring, Kafka, Redis에 의존하지 않습니다. 포트 구현은 `CoreConfig`가 묶습니다. 창 저장의 기본 빈은 `@Primary`인 `RedisWindowStateAdapter`이고, `InMemoryWindowStateAdapter`는 테스트에서 같은 포트를 대체합니다.
 
 ---
 
-## 5. 패키지 구조
+## 5. 패키지
 
 ```text
 com.tony.pelton
-├── core                         # 순수 자바 비즈니스 로직 (프레임워크 무의존)
-│   ├── model                    # WikimediaChangeEvent, BurstTask
-│   ├── port/in                  # WikimediaStreamUseCase
-│   ├── port/out                 # WindowStateStorePort, NotificationPort, BurstTaskPublishPort, ArticleSummaryPort
-│   └── service                  # WikimediaStreamService
+├── core
+│   ├── model           WikimediaChangeEvent, BurstTask
+│   │                   GitHubRepository (현재 미사용)
+│   ├── port/in         WikimediaStreamUseCase
+│   │                   GitHubTrendUseCase (현재 미사용)
+│   ├── port/out        WindowStateStorePort, NotificationPort,
+│   │                   BurstTaskPublishPort, ArticleSummaryPort, ArticleSummaryResult
+│   │                   EventPublishPort (현재 미사용)
+│   └── service         WikimediaStreamService
 ├── adapter
-│   ├── inbound                  # WikimediaSseAdapter, WikimediaKafkaConsumer, BurstSummaryKafkaConsumer
-│   │   └── web                  # SoundscapeController (SSE 스트림 및 수동 재시도 REST API)
-│   └── outbound                 # RedisWindowStateAdapter, ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
-│       ├── ai                   # SpringAiSummaryAdapter (위키 diff 추출 및 Groq 연동)
-│       └── sse                  # SoundscapeSseBroadcaster (SSE Emitter 관리 및 브로드캐스트)
-└── config                       # CoreConfig, KafkaConfig
-
-src/main/resources
-├── application.properties       # 카프카, 레디스, Groq 엔드포인트 및 롤링 파일 로깅 설정
-└── static
-    ├── index.html               # 2-Panel 사운드스케이프 및 AI 속보 관제 대시보드
-    └── sounds/                  # 첼레스타, 클라비코드, 현악 스웰 어쿠스틱 음원 (BSD-3-Clause)
+│   ├── inbound         WikimediaSseAdapter, WikimediaKafkaConsumer, BurstSummaryKafkaConsumer
+│   │   ├── dto         WikimediaChangeDto
+│   │   └── web         SoundscapeController
+│   └── outbound        RedisWindowStateAdapter, InMemoryWindowStateAdapter,
+│                       ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
+│       ├── ai          SpringAiSummaryAdapter
+│       └── sse         SoundscapeSseBroadcaster
+└── config              CoreConfig, KafkaConfig
 ```
+
+미사용으로 표시한 타입은 소스에 남아 있습니다. 이 문서 작업에서 파일을 지우지 않습니다.
 
 ---
 
-## 6. 크레딧 및 참고 (Credits)
+## 6. 크레딧
 
-사운드스케이프의 첼레스타, 클라비코드, 오케스트라 현악 스웰 샘플(`src/main/resources/static/sounds/`)은 아래 오픈소스 작품의 음원을 사용합니다:
-- **Listen to Wikipedia** (BSD 3-Clause). Copyright (c) 2013, Stephen LaPorte and Mahmoud Hashemi.
-- **BitListen** (MIT). Copyright (c) 2013, Maximillian Laumeister.
+`src/main/resources/static/sounds/`의 첼레스타, 클라비코드, 현악 스웰은 아래 음원입니다. 고지문은 같은 디렉터리의 `LICENSE`에 있습니다.
+
+- Listen to Wikipedia (BSD 3-Clause). Copyright (c) 2013, Stephen LaPorte and Mahmoud Hashemi.
+- BitListen (MIT). Copyright (c) 2013, Maximillian Laumeister.
+
+코드 라이선스는 루트 `LICENSE`를 봅니다.
 
 ---
 *작성자: jjkim01*

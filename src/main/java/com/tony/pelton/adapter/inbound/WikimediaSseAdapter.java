@@ -6,6 +6,7 @@ import com.tony.pelton.core.model.WikimediaChangeEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -19,6 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 
 @Component
+@ConditionalOnProperty(name = "pelton.ingest.wikimedia.enabled", havingValue = "true", matchIfMissing = true)
 public class WikimediaSseAdapter implements CommandLineRunner {
 
 	private static final Logger log = LoggerFactory.getLogger(WikimediaSseAdapter.class);

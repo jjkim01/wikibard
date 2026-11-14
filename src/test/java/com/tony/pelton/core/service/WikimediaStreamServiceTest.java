@@ -4,9 +4,11 @@ import com.tony.pelton.adapter.outbound.InMemoryWindowStateAdapter;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -16,14 +18,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WikimediaStreamServiceTest {
 
+	private static final Instant START = Instant.parse("2026-11-14T00:00:00Z");
+
 	private WikimediaStreamService service;
 
 	private RecordingNotificationPort notifications;
 
+	private MutableClock clock;
+
 	@BeforeEach
 	void setUp() {
 		notifications = new RecordingNotificationPort();
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications);
+		clock = new MutableClock(START);
+		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), notifications, task -> {
+		}, clock);
 	}
 
 	@Test
@@ -55,11 +63,64 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void doesNotAlertBelowThreshold() {
-		for (int i = 0; i < 9; i++) {
-			service.process(edit("enwiki", "Pelton", "editor", false, "edit-" + i));
-		}
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "below-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "below-2"));
 
 		assertTrue(notifications.messages.isEmpty());
+	}
+
+	@Test
+	void alertsExactlyWhenTheThirdEditArrives() {
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "arrive-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "arrive-2"));
+		assertEquals(0, notifications.messages.size());
+
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "arrive-3"));
+
+		assertEquals(1, notifications.messages.size());
+	}
+
+	@Test
+	void stillCountsAnEditExactlyFiveMinutesOld() {
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "exact-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "exact-2"));
+		clock.advance(Duration.ofMinutes(5));
+
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "exact-3"));
+
+		assertEquals(1, notifications.messages.size());
+	}
+
+	@Test
+	void dropsEditsOlderThanFiveMinutes() {
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "stale-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "stale-2"));
+		clock.advance(Duration.ofMillis(300_001));
+
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "stale-3"));
+
+		assertTrue(notifications.messages.isEmpty());
+	}
+
+	@Test
+	void suppressesRealertDuringCooldownAndRealertsAfterIt() {
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "cool-2"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-3"));
+		assertEquals(1, notifications.messages.size());
+
+		clock.advance(Duration.ofMinutes(4).plusSeconds(59));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-4"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "cool-5"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-6"));
+		assertEquals(1, notifications.messages.size());
+
+		clock.advance(Duration.ofSeconds(1));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-7"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "cool-8"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-9"));
+
+		assertEquals(2, notifications.messages.size());
 	}
 
 	@Test

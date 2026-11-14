@@ -7,6 +7,7 @@ import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
+import java.time.Clock;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -30,6 +31,8 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final BurstTaskPublishPort burstTaskPublishPort;
 
+	private final Clock clock;
+
 	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
 
 	public WikimediaStreamService(WindowStateStorePort windowStateStorePort, NotificationPort notificationPort) {
@@ -41,9 +44,18 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 			WindowStateStorePort windowStateStorePort,
 			NotificationPort notificationPort,
 			BurstTaskPublishPort burstTaskPublishPort) {
+		this(windowStateStorePort, notificationPort, burstTaskPublishPort, Clock.systemUTC());
+	}
+
+	public WikimediaStreamService(
+			WindowStateStorePort windowStateStorePort,
+			NotificationPort notificationPort,
+			BurstTaskPublishPort burstTaskPublishPort,
+			Clock clock) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.notificationPort = notificationPort;
 		this.burstTaskPublishPort = burstTaskPublishPort;
+		this.clock = clock;
 	}
 
 	@Override
@@ -52,7 +64,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 			return;
 		}
 
-		long now = System.currentTimeMillis();
+		long now = clock.millis();
 		long from = now - WINDOW_MILLIS;
 		String key = windowKey(event);
 		String member = memberOf(event, now);
@@ -89,7 +101,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 				.formatted(count, userCount, uniqueUsers, activeWikis);
 		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
 				.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
-		long triggeredAt = System.currentTimeMillis();
+		long triggeredAt = clock.millis();
 		notificationPort.send(message, stats);
 		burstTaskPublishPort.publish(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt));
 	}

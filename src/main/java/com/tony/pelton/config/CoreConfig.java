@@ -8,6 +8,8 @@ import com.tony.pelton.core.service.WikimediaStreamService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
+import java.time.Clock;
+
 @Configuration
 public class CoreConfig {
 
@@ -15,8 +17,9 @@ public class CoreConfig {
 	public WikimediaStreamUseCase wikimediaStreamUseCase(
 			WindowStateStorePort windowStateStorePort,
 			NotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort) {
-		return new WikimediaStreamService(windowStateStorePort, notificationPort, burstTaskPublishPort);
+			BurstTaskPublishPort burstTaskPublishPort,
+			Clock clock) {
+		return new WikimediaStreamService(windowStateStorePort, notificationPort, burstTaskPublishPort, clock);
 	}
 
 }

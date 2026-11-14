@@ -11,6 +11,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Clock;
 import java.util.List;
 
 /**
@@ -27,13 +28,17 @@ public class BurstSummaryKafkaConsumer {
 
 	private final NotificationPort notificationPort;
 
+	private final Clock clock;
+
 	public BurstSummaryKafkaConsumer(
 			ObjectMapper objectMapper,
 			ArticleSummaryPort articleSummaryPort,
-			NotificationPort notificationPort) {
+			NotificationPort notificationPort,
+			Clock clock) {
 		this.objectMapper = objectMapper;
 		this.articleSummaryPort = articleSummaryPort;
 		this.notificationPort = notificationPort;
+		this.clock = clock;
 	}
 
 	@KafkaListener(topics = KafkaConfig.BURST_SUMMARY_TOPIC, groupId = "pelton-burst-summary-group", concurrency = "1")
@@ -49,7 +54,7 @@ public class BurstSummaryKafkaConsumer {
 		if (task == null) {
 			return;
 		}
-		long waitMs = System.currentTimeMillis() - task.triggeredAt();
+		long waitMs = clock.millis() - task.triggeredAt();
 		log.info("[BURST-TASK-QUEUE] wait={}ms title={}", waitMs, task.title());
 		notificationPort.updateStatus(task.wiki(), task.title(), "PROCESSING");
 		ArticleSummaryResult result = measure(task);

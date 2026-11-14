@@ -5,6 +5,7 @@ import com.tony.pelton.core.port.out.NotificationPort;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -94,7 +95,7 @@ class BurstSummaryKafkaConsumerTest {
 				statuses.add(status);
 			}
 		};
-		return new BurstSummaryKafkaConsumer(json, summaries, notifications);
+		return new BurstSummaryKafkaConsumer(json, summaries, notifications, Clock.systemUTC());
 	}
 
 	private static BurstTask task() {

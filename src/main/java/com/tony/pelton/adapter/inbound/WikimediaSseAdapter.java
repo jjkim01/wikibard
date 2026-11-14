@@ -5,6 +5,8 @@ import com.tony.pelton.config.KafkaConfig;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.ParameterizedTypeReference;
@@ -14,6 +16,7 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.util.retry.Retry;
 import reactor.util.retry.RetryBackoffSpec;
@@ -22,6 +25,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 @ConditionalOnProperty(name = "pelton.ingest.wikimedia.enabled", havingValue = "true", matchIfMissing = true)
@@ -29,20 +33,37 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 
 	private static final Logger log = LoggerFactory.getLogger(WikimediaSseAdapter.class);
 
-	private static final String STREAM_URL = "https://stream.wikimedia.org/v2/stream/recentchange";
-
 	private static final int MAX_IN_MEMORY_SIZE = 2 * 1024 * 1024;
 
 	private final KafkaTemplate<String, String> kafkaTemplate;
 
 	private final ObjectMapper objectMapper;
 
+	private final String streamUrl;
+
 	private final WebClient webClient;
 
-	public WikimediaSseAdapter(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper) {
+	private final AtomicReference<String> lastEventId = new AtomicReference<>();
+
+	private Disposable subscription;
+
+	@Autowired
+	public WikimediaSseAdapter(
+			KafkaTemplate<String, String> kafkaTemplate,
+			ObjectMapper objectMapper,
+			@Value("${pelton.ingest.wikimedia.url:https://stream.wikimedia.org/v2/stream/recentchange}") String streamUrl) {
+		this(kafkaTemplate, objectMapper, streamUrl, defaultWebClient());
+	}
+
+	WikimediaSseAdapter(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper, String streamUrl, WebClient webClient) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
-		this.webClient = WebClient.builder()
+		this.streamUrl = streamUrl;
+		this.webClient = webClient;
+	}
+
+	private static WebClient defaultWebClient() {
+		return WebClient.builder()
 				.codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(MAX_IN_MEMORY_SIZE))
 				.defaultHeader(HttpHeaders.USER_AGENT, "Pelton/0.0.1 (https://github.com/jjkim01/pelton)")
 				.build();
@@ -59,10 +80,16 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 	public void run(String... args) {
 		AtomicLong connections = new AtomicLong();
 		AtomicBoolean awaitingFirst = new AtomicBoolean(true);
-		Flux.defer(() -> {
+		subscription = Flux.defer(() -> {
 					awaitingFirst.set(true);
+					String resumeFrom = lastEventId.get();
 					return webClient.get()
-							.uri(STREAM_URL)
+							.uri(streamUrl)
+							.headers(headers -> {
+								if (resumeFrom != null) {
+									headers.set("Last-Event-ID", resumeFrom);
+								}
+							})
 							.accept(MediaType.TEXT_EVENT_STREAM)
 							.retrieve()
 							.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
@@ -85,6 +112,13 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 						error -> log.error("Wikimedia SSE 스트림이 종료되었습니다.", error));
 	}
 
+	void dispose() {
+		Disposable current = subscription;
+		if (current != null) {
+			current.dispose();
+		}
+	}
+
 	private void dispatch(ServerSentEvent<String> sse) {
 		String body = sse.data();
 		if (body == null || body.isBlank()) {
@@ -101,9 +135,18 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 							log.warn("wiki-recentchange 발행에 실패했습니다. key={}", key, ex);
 						}
 					});
+			// 발행 성공 콜백까지 기다리지 않는다. send를 호출한 직후의 스트림 위치를 기억한다.
+			remember(sse);
 		}
 		catch (RuntimeException ex) {
 			log.warn("recentchange 이벤트를 건너뜁니다.", ex);
+		}
+	}
+
+	private void remember(ServerSentEvent<String> sse) {
+		String id = sse.id();
+		if (id != null && !id.isBlank()) {
+			lastEventId.set(id);
 		}
 	}
 

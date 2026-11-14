@@ -68,7 +68,7 @@ export GROQ_API_KEY=...
 # 4) 브라우저에서 http://localhost:8080 을 엽니다. 소리는 화면을 한 번 클릭한 뒤에 재생됩니다.
 ```
 
-- 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
+- 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1), 각각의 DLT(`.DLT`, 원본과 같은 파티션 수)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
 - 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관).
 - Wikimedia 수집은 `pelton.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
 
@@ -90,6 +90,7 @@ flowchart LR
     T2 --> BSC[BurstSummaryKafkaConsumer concurrency=1]
     BSC --> MW[MediaWiki API 최대 2회]
     BSC --> LLM[Spring AI ChatClient → Groq]
+    BSC -.->|재시도 소진| DLT["wiki-burst-summary.DLT"]
   end
   subgraph Deliver[전달]
     KC -->|edit| BR[SseEmitter]
@@ -119,8 +120,8 @@ flowchart LR
 
 - **선택**: 속보 카드는 판정 즉시 보내고, 요약 작업만 `wiki-burst-summary`(파티션 1)에 넣어 `concurrency = 1` 컨슈머가 한 건씩 처리합니다. 2026-11-12에 `ThreadPoolTaskExecutor` 병렬 워커에서 이 구조로 바꿨습니다. 경위는 [트러블슈팅 1](#1-llm-60초-타임아웃-병렬-워커와-단일-큐-그리고-공급자-교체)에 적었습니다.
 - **얻은 것**: 같은 컨슈머 그룹 안에서는 LLM 호출이 순서대로 하나씩만 일어납니다. 작업이 JVM 메모리가 아니라 브로커에 쌓이므로, 재시작해도 커밋되지 않은 작업은 다시 받을 수 있습니다(설계상 기대이며, 재시작 상황은 따로 검증하지 않았습니다).
-- **대가**: 처리량은 LLM 한 건의 지연에 묶입니다. 실패하면 컨슈머 스레드 안에서 1초 쉬고 한 번 더 시도하므로, 그동안 뒤 작업이 기다립니다. 리스너가 예외를 삼키고 반환하므로 실패한 메시지도 오프셋이 커밋됩니다. `auto-offset-reset=latest`, 발행 실패는 수동 재시도, 토픽 복제 1이라 메시지 유실이 없다고 보장하지는 않습니다.
-- **다음 단계**: `DefaultErrorHandler`와 `DeadLetterPublishingRecoverer`로 실패 메시지를 DLT에 보존하고, 재시도가 컨슈머 스레드를 막지 않게 바꿉니다.
+- **대가**: 처리량은 LLM 한 건의 지연에 묶입니다. 모델 호출이 실패하면 에러 핸들러가 2초 뒤 한 번 더 시도하고, 그동안 뒤 작업이 기다립니다(계산상 한 작업 최대 약 44초). 재시도를 소진하면 원본을 `wiki-burst-summary.DLT`에 남기고 카드는 통계 문구로 바꿉니다. `auto-offset-reset=latest`, 발행 실패는 수동 재시도, 토픽 복제 1이라 유실이 없다고 보장하지는 않습니다.
+- **다음 단계**: 단일 파티션에서는 차단 재시도가 순서를 지키므로 지금 구조를 유지합니다. 재시도 대기 중에도 뒤 작업을 처리해야 하면 `@RetryableTopic` 같은 재시도 토픽을 검토합니다.
 
 ### 2. 슬라이딩 윈도우를 Redis ZSET으로
 
@@ -192,7 +193,7 @@ flowchart LR
 
 - 단일 파티션 큐는 한 건씩 순서대로 처리하는 구조와 브로커 버퍼를 주었지만, 타임아웃 자체를 고치지는 못했습니다. 근본 원인은 LLM 공급자의 응답 지연이었고, 공급자를 바꿔서 해결했습니다.
 - 구조를 바꾸기 전에 구간별로 먼저 재야 했습니다.
-- 컨슈머 스레드 안에서 재시도하면 실패 한 건이 뒤 작업 전체를 막습니다. 이 부분은 [설계 결정 1](#1-llm-호출을-단일-파티션-kafka-큐로)의 다음 단계로 남겼습니다.
+- 컨슈머 스레드 안에서 재시도하면 실패 한 건이 뒤 작업 전체를 막습니다. 지금은 재시도를 1회, 2초 간격으로 제한하고, 소진되면 DLT로 넘깁니다.
 
 ### 2. 이벤트 하나 때문에 원천 스트림 전체가 끊김 (`bot: null`)
 
@@ -227,7 +228,7 @@ flowchart LR
 
 MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2s로, LLM(약 1.4s)과 비슷한 비중입니다. 다음 개선 대상은 LLM만이 아니라 위키 API 호출입니다.
 
-카드에 표시되는 `(AI 요약 · Xs)`는 성공한 시도 1회의 시간입니다. 큐 대기, 실패한 첫 시도, 재시도 전 1초는 포함하지 않습니다.
+카드에 표시되는 `(AI 요약 · Xs)`는 성공한 시도 1회의 시간입니다. 큐 대기, 실패한 첫 시도, 재시도 전 대기(2초)는 포함하지 않습니다.
 
 ## 테스트
 
@@ -241,16 +242,20 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
 | `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`와 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
-| `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답 시 통계 폴백, 첫 시도 실패 후 1회 재시도 | 가짜 포트로 단위 테스트 | 3 |
+| `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답의 즉시 통계 폴백, 요약 불가 예외 전파, 잘못된 JSON, 빈 페이로드, 소진 후 통계 폴백 | 가짜 포트로 단위 테스트 | 6 |
+| `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 코어를 부르지 않음 | 단위 테스트 | 2 |
+| `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
+| `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같음 | Spring 없이 단위 테스트 | 1 |
 | `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위 | 단위 테스트 + JDK `HttpServer` 스텁 | 7 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때 | 단위 테스트 | 3 |
 | `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
+| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT, 재시도 2회 후 DLT와 오프셋 진행, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
 | `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 1 |
 
 아직 다루지 않는 범위:
 
-- DLT와 컨슈머 스레드를 막지 않는 재시도
+- 비차단 재시도, DLT 재처리 도구
 - 장애 주입
 - 동시성
 
@@ -258,7 +263,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 
 **주요 한계**
 
-- **처리 보장**: 두 Kafka 리스너 모두 예외를 삼키고 로그만 남기므로 실패한 메시지도 오프셋이 커밋될 수 있습니다. 자세한 내용은 [설계 결정 1](#1-llm-호출을-단일-파티션-kafka-큐로)에 있습니다.
+- **처리 보장**: 두 Kafka 리스너는 실패를 다시 던지고, 에러 핸들러가 제한된 횟수만큼 재시도한 뒤 원본을 `.DLT` 토픽에 남깁니다. DLT에 쌓인 메시지를 다시 넣는 도구는 아직 없습니다. `wiki-recentchange`를 재시도하면 같은 편집이 브라우저에 두 번 갈 수 있습니다.
 - **고유 편집자**: 봇 계정도 사람 수에 포함되므로, 봇 여러 계정과 사람 1회만으로도 속보가 날 수 있습니다.
 - **카드 매칭 (코드상 가능성, 재현 전)**: 버스트 제목을 메시지 문자열의 쉼표 앞까지로 읽고, 브라우저는 제목만으로 카드를 찾다가 못 찾으면 맨 위 카드를 고릅니다. 제목에 쉼표가 있거나 같은 제목이 다른 위키에 있으면 요약이 다른 카드에 붙을 수 있습니다.
 - **위키 필터**: `metawiki`처럼 백과사전이 아닌 위키도 `wiki`로 끝나면 필터를 통과합니다.
@@ -268,7 +273,8 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 
 **다음 단계 (2026-11 기준)**
 
-- [ ] Kafka `DefaultErrorHandler` + DLT, 컨슈머 스레드를 막지 않는 재시도
+- [x] Kafka `DefaultErrorHandler` + DLT, 제한된 재시도 (`ea9a0b5`)
+- [ ] 비차단 재시도(재시도 토픽)와 DLT 재처리
 - [ ] Redis 윈도우를 Lua 스크립트로 원자화, 쿨다운을 `SET NX PX`로 이동
 - [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`269e87e`)
 - [x] Testcontainers로 Kafka·Redis 통합 테스트 (`9ce4df6`)

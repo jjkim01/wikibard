@@ -21,7 +21,7 @@ flowchart TD
     NOTI -->|burst 이벤트| BC
     CORE -->|BurstTaskPublishPort| PUB[KafkaBurstTaskPublishAdapter]
     PUB -->|key = wiki:title| T2[(Kafka<br/>wiki-burst-summary<br/>P=1)]
-    T2 --> BSC[BurstSummaryKafkaConsumer<br/>concurrency=1, 실패 시 1회 재시도 후 통계 폴백]
+    T2 --> BSC[BurstSummaryKafkaConsumer<br/>concurrency=1, 실패 시 2초 뒤 1회 재시도, 소진 시 DLT와 통계 폴백]
     BSC -->|ArticleSummaryPort| AI[SpringAiSummaryAdapter]
     AI -->|revisions + compare| MW[MediaWiki API]
     AI -->|ChatClient| LLM[Groq OpenAI 호환 API]
@@ -29,6 +29,7 @@ flowchart TD
     BC -->|GET /api/stream/events| UI[static/index.html<br/>Howler + 로컬 샘플 4단계]
     UI -->|POST /api/stream/burst/retry| CTRL[SoundscapeController]
     CTRL -->|BurstTaskPublishPort| PUB
+    BSC -.->|재시도 소진| SUMDLT["wiki-burst-summary.DLT"]
 ```
 
 수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 먼저 보낸 뒤, 요약 작업을 `wiki-burst-summary`(파티션 1, 복제 1)에 넣습니다. 요약 컨슈머가 그 작업을 한 건씩 처리합니다.
@@ -97,20 +98,20 @@ flowchart TD
 
 `wiki-burst-summary`는 파티션 1, 복제 1입니다. `BurstSummaryKafkaConsumer`의 리스너 그룹은 `pelton-burst-summary-group`이고 `concurrency = 1`입니다. 같은 컨슈머 그룹에서 이 파티션을 읽는 스레드가 하나이므로, 그 그룹 안에서는 LLM 호출이 한 건씩 이어집니다. 자바 락으로 동시 호출을 막지는 않습니다.
 
-Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으로 같은 작업이 다시 처리될 수 있습니다. 다만 지금은 리스너가 예외를 삼켜서 실패한 메시지는 다시 처리하지 않습니다.
+Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으로 같은 작업이 다시 처리될 수 있습니다. 재시도를 소진한 메시지는 `.DLT`로 넘어가고, 그 오프셋은 커밋되어 같은 메시지는 다시 처리하지 않습니다.
 
 요약 작업을 메모리 큐 대신 이 토픽에 두므로, 앱을 재시작해도 아직 커밋되지 않은 작업은 다시 받을 수 있습니다. 다만 다음 경우에는 작업을 다시 받지 못합니다.
 
 - `spring.kafka.consumer.auto-offset-reset=latest`라서, 그룹에 커밋된 오프셋이 없으면 시작 이후의 메시지만 받습니다.
-- `WikimediaKafkaConsumer`와 요약 컨슈머는 역직렬화에 실패하면 로그를 남기고 반환합니다. 리스너가 예외를 삼키므로 컨테이너가 오프셋을 커밋할 수 있습니다.
+- 파싱에 실패한 메시지는 재시도 없이 `.DLT` 토픽으로 보냅니다.
 - 브로커 토픽 복제는 1입니다.
 - `kafkaTemplate.send`가 실패하면 카드를 `FAILED`로 두고 통계 문구를 다시 보냅니다. 그 작업은 큐에 남지 않으며, 브라우저의 수동 재시도로 다시 넣습니다.
 
-컨슈머는 작업을 꺼낸 뒤 `updateStatus(..., "PROCESSING")`을 보내고 `summarizeMeasured`를 호출합니다. 결과가 비거나 예외이면 컨슈머 스레드에서 1초 쉬고 한 번 더 시도합니다. 그래도 실패하면 `task.stats()`로 `updateSummary`합니다. LLM 호출 타임아웃이 15초이므로, 한 작업이 컨슈머를 점유하는 시간은 계산상 위키 API 시간을 빼고 최대 약 31초입니다. 큐 대기는 `[BURST-TASK-QUEUE] wait=...ms`로, 리비전·diff·LLM 구간은 `[BURST-PERF]`로 남기며, 합계가 5초 이상이면 warn, 아니면 info로 기록합니다.
+컨슈머는 작업을 꺼낸 뒤 `updateStatus(..., "PROCESSING")`을 보내고 `summarizeMeasured`를 한 번 호출합니다. 결과가 비면 바로 `task.stats()`로 `updateSummary`합니다. 모델 호출이 예외면 에러 핸들러가 2초 뒤 1회 재시도하고, 소진되면 DLT에 발행한 뒤 `updateSummary(stats, 0)`을 합니다. 요약 1회는 계산상 최대 약 21초(위키 3초 × 2 + LLM 15초)이고, 한 작업의 점유 시간은 계산상 최대 약 44초(21초 × 2 + 2초)입니다. 큐 대기는 `[BURST-TASK-QUEUE] wait=...ms`로, 리비전·diff·LLM 구간은 `[BURST-PERF]`로 남기며, 합계가 5초 이상이면 warn, 아니면 info로 기록합니다. 재시도마다 `[KAFKA-RETRY]`를 남깁니다.
 
 ### 3.3 모델
 
-Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`가 있으면 그것을, 없으면 `NVIDIA_API_KEY`를 씁니다. 키가 없거나 모델 호출이 실패하면 어댑터는 빈 문자열을 돌려주고, 컨슈머가 통계 문구로 폴백합니다. 설정은 `spring.ai.openai.timeout=15s`, `spring.ai.openai.max-retries=0`입니다.
+Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`가 있으면 그것을, 없으면 `NVIDIA_API_KEY`를 씁니다. 키가 없거나 요약할 재료가 없으면 빈 문자열을 돌려주고 컨슈머가 바로 통계 문구로 폴백합니다. 모델 호출이 실패하면 `SummaryUnavailableException`을 던져 재시도 대상이 됩니다. 설정은 `spring.ai.openai.timeout=15s`, `spring.ai.openai.max-retries=0`입니다.
 
 ### 3.4 카드 상태와 재시도
 
@@ -123,6 +124,16 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 ### 3.5 종료
 
 `server.shutdown=graceful`이고 `spring.lifecycle.timeout-per-shutdown-phase=15s`입니다. `SoundscapeSseBroadcaster.closeAll`은 `@PreDestroy`에서 등록된 `SseEmitter`를 모두 `complete()`한 뒤 목록을 비웁니다. 오래 열린 SSE 연결이 종료 단계를 붙잡지 않게 하려는 처리이며, 종료에 걸리는 시간은 아직 측정하지 않았습니다.
+
+### 3.6 실패 처리
+
+| 토픽 | DLT | 재시도 | 재시도 불가 예외 |
+| :--- | :--- | :--- | :--- |
+| `wiki-recentchange` | `wiki-recentchange.DLT` | 2회. 200ms부터 배수 2, 최대 간격 1초 | `JacksonException`, `InvalidKafkaPayloadException` |
+| `wiki-burst-summary` | `wiki-burst-summary.DLT` | 1회, 간격 2초 | 같음 |
+| 그 밖의 토픽 | 원본 이름 + `.DLT` | 0회 | 같음 |
+
+프레임워크 기본 재시도 불가 예외(`DeserializationException`, `ClassCastException` 등)는 그대로입니다. 파티션 수는 원본과 같습니다.
 
 ---
 
@@ -144,7 +155,7 @@ com.tony.pelton
 │                       ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
 │       ├── ai          SpringAiSummaryAdapter
 │       └── sse         SoundscapeSseBroadcaster
-└── config              CoreConfig, KafkaConfig, ClockConfig
+└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig
 ```
 
 포트 구현은 `CoreConfig`가 묶습니다. 창 저장의 기본 빈은 `@Primary`인 `RedisWindowStateAdapter`이고, 테스트에서는 `InMemoryWindowStateAdapter`가 같은 포트를 대신합니다.

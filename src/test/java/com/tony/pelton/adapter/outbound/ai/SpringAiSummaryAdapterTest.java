@@ -6,6 +6,7 @@ import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.util.StopWatch;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 
@@ -164,6 +166,22 @@ class SpringAiSummaryAdapterTest {
 		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of(), "");
 
 		assertEquals("", result.text());
+	}
+
+	@Test
+	void returnsEmptyWhenParsingTheWikiResponseFails() {
+		ChatClient chatClient = mock(ChatClient.class);
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build()) {
+			@Override
+			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+				throw new IllegalStateException("parse failed");
+			}
+		};
+
+		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of(), "");
+
+		assertEquals("", result.text());
+		verifyNoInteractions(chatClient);
 	}
 
 }

@@ -147,7 +147,7 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 		return fetchWindow(wiki, title, editCount, null);
 	}
 
-	private RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+	RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
 		String host = hostOf(wiki);
 		if (host == null || title == null || title.isBlank()) {
 			tick(watch, "fetch_revisions");

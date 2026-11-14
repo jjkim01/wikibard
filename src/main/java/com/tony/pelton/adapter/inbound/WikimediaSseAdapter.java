@@ -16,6 +16,7 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.util.retry.Retry;
@@ -105,6 +106,13 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 				.doOnNext(sse -> {
 					if (awaitingFirst.compareAndSet(true, false)) {
 						log.info("[SSE] 연결됨 reconnect={}", connections.incrementAndGet());
+					}
+				})
+				.doOnError(error -> {
+					if (error instanceof WebClientResponseException response && response.getStatusCode().is4xxClientError()) {
+						lastEventId.set(null);
+						log.warn("[SSE] 서버가 이어 받기 위치를 거절했습니다. 최신 위치부터 다시 받습니다. status={}",
+								response.getStatusCode().value());
 					}
 				})
 				.retryWhen(reconnectSpec().doBeforeRetry(signal -> {

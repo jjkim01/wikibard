@@ -11,6 +11,9 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -131,6 +134,59 @@ class WikimediaSseAdapterTest {
 			}
 			assertTrue(requests.get() >= 2, "requests=" + requests.get());
 			verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+		}
+		finally {
+			adapter.dispose();
+			server.stop(0);
+		}
+	}
+
+	@Test
+	void dropsTheLastEventIdWhenTheServerRejectsIt() throws Exception {
+		List<String> headers = Collections.synchronizedList(new ArrayList<>());
+		byte[] event = """
+				id: ["x",0]
+				data: {"wiki":"enwiki","title":"Pelton","type":"edit","namespace":0,"server_name":"en.wikipedia.org"}
+
+				""".getBytes(StandardCharsets.UTF_8);
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/stream", exchange -> {
+			String header = exchange.getRequestHeaders().getFirst("Last-Event-ID");
+			headers.add(header == null ? "" : header);
+			if (headers.size() == 2) {
+				byte[] body = "rejected".getBytes(StandardCharsets.UTF_8);
+				exchange.sendResponseHeaders(400, body.length);
+				try (OutputStream output = exchange.getResponseBody()) {
+					output.write(body);
+				}
+				return;
+			}
+			exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+			exchange.sendResponseHeaders(200, event.length + 32);
+			try (OutputStream output = exchange.getResponseBody()) {
+				output.write(event);
+				output.flush();
+			}
+		});
+		server.start();
+		@SuppressWarnings("unchecked")
+		KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
+		when(kafkaTemplate.send(anyString(), anyString(), anyString()))
+				.thenReturn(CompletableFuture.completedFuture(null));
+		int port = server.getAddress().getPort();
+		WikimediaSseAdapter adapter = new WikimediaSseAdapter(
+				kafkaTemplate,
+				JsonMapper.builder().build(),
+				"http://127.0.0.1:" + port + "/stream",
+				WebClient.create());
+		try {
+			adapter.run();
+			long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+			while (headers.size() < 3 && System.nanoTime() < deadline) {
+				Thread.sleep(50);
+			}
+			assertEquals(List.of("", "[\"x\",0]", ""), headers.subList(0, Math.min(3, headers.size())),
+					"headers=" + headers);
 		}
 		finally {
 			adapter.dispose();

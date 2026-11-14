@@ -139,12 +139,9 @@ POST /api/stream/burst/retry     SoundscapeController → BurstTaskPublishPort
 com.tony.pelton
 ├── core
 │   ├── model           WikimediaChangeEvent, BurstTask
-│   │                   GitHubRepository (현재 미사용)
 │   ├── port/in         WikimediaStreamUseCase
-│   │                   GitHubTrendUseCase (현재 미사용)
 │   ├── port/out        WindowStateStorePort, NotificationPort,
 │   │                   BurstTaskPublishPort, ArticleSummaryPort, ArticleSummaryResult
-│   │                   EventPublishPort (현재 미사용)
 │   └── service         WikimediaStreamService
 ├── adapter
 │   ├── inbound         WikimediaSseAdapter, WikimediaKafkaConsumer, BurstSummaryKafkaConsumer
@@ -156,8 +153,6 @@ com.tony.pelton
 │       └── sse         SoundscapeSseBroadcaster
 └── config              CoreConfig, KafkaConfig
 ```
-
-미사용으로 표시한 타입은 소스에 남아 있습니다. 이 문서 작업에서 파일을 지우지 않습니다.
 
 ---
 

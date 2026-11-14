@@ -203,7 +203,6 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 - **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
 - **수동 재시도 API**: 인증·검증·속도 제한이 없는 로컬 데모용입니다.
 - **프론트**: Howler를 cdnjs에서 로드하고 `integrity`가 없습니다. SSE `JSON.parse`에 try-catch가 없습니다.
-- **미사용 코드**: `GitHubRepository`, `GitHubTrendUseCase`, `EventPublishPort`는 초기 구상의 흔적이고 지금은 쓰지 않습니다.
 - **CI 없음**: `.github`가 없습니다.
 - **원천 SSE 디코딩 (수정함)**: `bot`이 null이거나 없으면 false로 넘깁니다. SSE 본문은 문자열로 받은 뒤 파싱하고, 실패한 한 건은 건너뜁니다. 연결이 끊기면 `retryWhen`이 재연결합니다(`Last-Event-ID` 없음). 2026-11-14 16:15:30 KST 로컬 로그의 `DecodingException`은 원시 `boolean`이 `bot: null`을 받지 못해 났습니다.
 

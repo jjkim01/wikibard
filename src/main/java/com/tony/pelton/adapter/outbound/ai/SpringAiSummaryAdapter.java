@@ -255,7 +255,7 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 			return JSON.readTree(body);
 		}
 		catch (RuntimeException ex) {
-			log.warn("위키미디어 본문 변경을 가져오지 못했습니다. uri={}", uri, ex);
+			log.warn("위키미디어 본문 변경을 가져오지 못했습니다. uri={} cause={}", uri, ex.toString());
 			return null;
 		}
 	}

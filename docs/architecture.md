@@ -58,7 +58,7 @@ flowchart TD
 같은 위키의 같은 문서에 대해 아래를 순서대로 봅니다. 하나라도 만족하지 않으면 알리지 않습니다.
 
 - 최근 5분 편집 3회 이상 (`count >= 3`)
-- 최근 5분 고유 편집자 2명 이상. 멤버가 `event.user()`라서 봇 계정도 고유 편집자 수에 포함됩니다.
+- 최근 5분 고유 편집자 2명 이상. 멤버가 `event.user()`라서 봇 계정도 고유 편집자 수에 포함됩니다. `user`가 없으면 빈 문자열 멤버 하나로 합쳐져, 이름 없는 편집자가 여럿이어도 1명으로 셉니다.
 - 사람 편집 1회 이상. `userCount = count - botCount`가 0이면 알리지 않으며, 이 경우 쿨다운도 걸지 않습니다.
 - 같은 문서의 쿨다운 5분. 키는 `wiki:burst:cooldown:{wiki}:{title}`이고, 값은 앱 `Clock` 기준 until입니다. 키가 없으면 `SET NX PX`로 한 인스턴스만 잡고, 키가 남아 있어도 until이 now보다 작거나 같으면 다시 엽니다. `PX`는 Redis 서버 시계로 키를 지우는 안전망입니다.
 
@@ -76,7 +76,7 @@ flowchart TD
 - 네 키 모두 `ZREMRANGEBYSCORE key -inf (from`으로 score가 from보다 작은 항목만 지운 뒤, `ZCOUNT key from now`로 양 끝을 포함해 셉니다.
 - 반환은 편집 수, 고유 사용자 수, 봇 편집 수, 활성 위키 수입니다. 봇 키에 기록이 없어도 봇 편집 수는 0입니다.
 
-쿨다운은 `redis/cooldown_acquire.lua` 한 번입니다. KEYS[1]은 `wiki:burst:cooldown:{wiki}:{title}`, ARGV는 now와 ttl(ms)입니다. `SET key until NX PX ttl`이 되면 1을 반환합니다. 키가 이미 있으면 저장된 until이 없거나 now보다 작거나 같을 때만 다시 `SET`하고 1을 반환하며, 아니면 0입니다.
+쿨다운은 `redis/cooldown_acquire.lua` 한 번입니다. KEYS[1]은 `wiki:burst:cooldown:{wiki}:{title}`, ARGV는 now와 ttl(ms)입니다. `SET key until NX PX ttl`이 되면 1을 반환합니다. 키가 이미 있으면 저장된 until이 없거나 now보다 작거나 같을 때만 다시 `SET`하고 1을 반환하며, 아니면 0입니다. 서로 다른 연결의 클라이언트 둘이 같은 키를 동시에 잡을 때 하나만 획득하는 것을 `RedisCooldownAdapterIT`로 확인합니다.
 
 스크립트가 윈도우 키 4개를 한 번에 다루므로 Redis Cluster에서는 그 키들이 같은 슬롯이어야 합니다. 지금은 단일 노드를 전제로 합니다.
 

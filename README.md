@@ -24,8 +24,10 @@
 
 ## 이 프로젝트로 보여주려는 것
 
-- **포트·어댑터로 나눈 Spring 애플리케이션**: 속보 판정 코어는 Spring, Kafka, Redis에 의존하지 않는 순수 Java로 두고, 빈 조립은 `CoreConfig` 한 곳에서만 합니다. 판정 규칙은 Spring 없이 단위 테스트합니다.
-- **Kafka와 Redis를 실제 외부 스트림에 적용**: Wikimedia 편집 이벤트를 `wiki:title` 키로 파티셔닝하고, 단일 파티션 큐로 LLM 호출을 한 건씩 처리하고, Redis ZSET으로 5분 슬라이딩 윈도우를 구현했습니다.
+- **포트·어댑터로 나눈 Spring 애플리케이션**: 속보 판정 코어는 Spring, Kafka, Redis에 의존하지 않는 순수 Java이고, 빈 조립은 `CoreConfig` 한 곳에서 합니다. 윈도우와 쿨다운도 포트 뒤에 두어, 판정 규칙은 인메모리 구현으로 단위 테스트하고 Redis 구현은 Testcontainers에서 같은 이벤트 시퀀스의 결과를 비교합니다.
+- **Kafka 파티셔닝과 실패 처리**: 편집 이벤트를 `wiki:title` 키로 파티셔닝하고, LLM 요약은 단일 파티션 큐에서 한 건씩 처리합니다. 실패는 `DefaultErrorHandler`가 제한된 횟수만 재시도한 뒤 `.DLT` 토픽에 남기고, 역직렬화·검증 오류는 재시도 없이 바로 보냅니다.
+- **Redis 원자 연산**: 5분 슬라이딩 윈도우의 기록·정리·카운트를 Lua 스크립트 하나로 실행하고, 쿨다운은 `SET NX PX`로 인스턴스 사이에 공유합니다.
+- **끊기는 외부 스트림 다루기**: 서버가 약 15분마다 끊는 Wikimedia SSE(출처: wikitech EventStreams 문서)를 `Last-Event-ID`로 이어 받고, 연속 실패만 세는 백오프로 재연결합니다.
 - **측정으로 원인을 좁히는 개발**: 구간별 지연을 로그로 나눠 재서 60초 타임아웃의 원인을 LLM 추론 구간으로 좁혔습니다. 공급자를 바꾼 뒤 다시 재서, 이제는 위키 API 호출이 LLM과 비슷한 비중이라는 것을 확인했습니다.
 
 | 지표 | 값 | 조건 |
@@ -33,8 +35,9 @@
 | 요약 1회 합계 | 중앙값 2.23s (1.69–3.18s) | 2026-11-14 16:03–17:58 KST, 로컬 macOS, Groq `openai/gpt-oss-120b`, n=38 |
 | LLM 구간 | 31.7–60.0s → 중앙값 1.12s | NVIDIA NIM(2026-11-12, n=6) → Groq(2026-11-14, n=38) |
 | 요약 큐 대기 | 중앙값 9ms (3–49ms) | 2026-11-14, 로컬 macOS, n=40 |
+| 이벤트당 Redis 왕복 | 8 → 1 (속보 아닌 편집), 14 → 2 (속보를 여는 편집) | `RedisRoundTripIT`, 템플릿 명령 호출 수, 2026-11-14 |
 
-모든 수치는 로컬 실행 로그에서 뽑았습니다. 로그 파일은 저장소에 넣지 않았습니다(`logs/`는 gitignore).
+지연 수치는 로컬 실행 로그에서 뽑았습니다. Redis 왕복은 위 표의 테스트에서 센 템플릿 호출 수입니다. 로그 파일은 저장소에 넣지 않았습니다(`logs/`는 gitignore).
 
 ## 동작 흐름
 
@@ -132,7 +135,7 @@ flowchart LR
 - **대가**: 스크립트가 키 4개를 다루므로 Redis Cluster에서는 같은 슬롯이어야 하는데, 지금은 단일 노드를 전제로 합니다. 처리 시각 기준이라 Kafka lag가 한꺼번에 풀리면 흩어진 편집이 5분 안에 몰린 것처럼 보일 수 있습니다. 쿨다운의 재오픈 판단은 앱 `Clock`이고 `PX` 만료는 Redis 서버 시계라, 두 시계가 어긋나면 경계가 흔들립니다.
 - **다음 단계**: 클러스터로 나누면 스크립트의 키를 같은 해시 슬롯에 두는 해시 태그가 필요합니다.
 
-이벤트 한 건의 Redis 왕복은 템플릿 명령 호출 수입니다. 파이프라인을 쓰지 않고, 스크립트는 워밍업 뒤에 센 값입니다(출처: `RedisRoundTripIT`, 2026-11-14). 변경 전은 명령을 나누어 호출하던 때이고, 변경 후는 윈도우 스크립트와 쿨다운 스크립트입니다. 지연 시간은 재지 않았습니다.
+이벤트 한 건의 Redis 왕복은 템플릿 명령 호출 수입니다. 파이프라인을 쓰지 않습니다. 변경 전은 명령을 나누어 호출하던 때이고, 변경 후는 윈도우 스크립트와 쿨다운 스크립트입니다. 변경 후 값은 윈도우와 쿨다운 스크립트를 모두 워밍업한 뒤 센 값이고, `INFO commandstats`로 EVAL 재전송이 없음을 확인했습니다(출처: `RedisRoundTripIT`, 2026-11-14). 지연 시간은 재지 않았습니다.
 
 | 시나리오 | 변경 전 | 변경 후 |
 | :--- | ---: | ---: |
@@ -144,9 +147,9 @@ flowchart LR
 ### 3. 헥사고날 코어
 
 - **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `CooldownPort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
-- **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
-- **대가**: 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다.
-- **다음 단계**: `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
+- **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
+- **대가**: 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
+- **다음 단계**: 두 시계 차이가 문제가 되면 Redis `TIME`을 기준 시각으로 쓰는 방식과 비교합니다.
 
 ### 4. 브라우저 전송은 SSE
 
@@ -281,9 +284,9 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 | `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 11 |
 | `InMemoryCooldownAdapterTest` | 쿨다운이 `until == now`이면 다시 열림 | Spring 없이 단위 테스트 | 1 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때, `server_name` 읽기 | 단위 테스트 | 4 |
-| `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL, Lua 관찰의 5분 경계·사용자 수·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 9 |
+| `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL, Lua 관찰의 5분 경계·사용자 수·null 편집자 병합·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 10 |
 | `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
-| `RedisCooldownAdapterIT` | until 시각의 재오픈, 인스턴스 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
+| `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
 | `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT, 시도 2회(재시도 1회) 후 DLT와 오프셋 진행, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
 | `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 1 |
@@ -292,7 +295,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 
 - 비차단 재시도, DLT 재처리 도구
 - 장애 주입
-- 동시성
+- 부하·처리량 측정
 
 ## 한계와 다음 단계
 
@@ -300,6 +303,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 
 - **처리 보장**: 두 Kafka 리스너는 실패를 다시 던지고, 에러 핸들러가 제한된 횟수만큼 재시도한 뒤 원본을 `.DLT` 토픽에 남깁니다. DLT에 쌓인 메시지를 다시 넣는 도구는 아직 없습니다. `wiki-recentchange`를 재시도하면 같은 편집이 브라우저에 최대 세 번 갈 수 있습니다.
 - **고유 편집자**: 봇 계정도 사람 수에 포함되므로, 봇 여러 계정과 사람 1회만으로도 속보가 날 수 있습니다.
+- **이름 없는 편집자**: `user`가 비어 있는 이벤트는 고유 편집자 집합에서 빈 문자열 멤버 하나로 합쳐집니다. 그런 편집자가 여럿이어도 1명으로 셉니다(테스트로 고정).
 - **카드 매칭 (코드상 가능성, 재현 전)**: 버스트 제목을 메시지 문자열의 쉼표 앞까지로 읽고, 브라우저는 제목만으로 카드를 찾다가 못 찾으면 맨 위 카드를 고릅니다. 제목에 쉼표가 있거나 같은 제목이 다른 위키에 있으면 요약이 다른 카드에 붙을 수 있습니다.
 - **위키 필터**: 수집 단계에서 `*.wikipedia.org`만 남깁니다(테스트 위키 제외).
 - **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
@@ -315,6 +319,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 - [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`269e87e`)
 - [x] Testcontainers로 Kafka·Redis 통합 테스트 (`9ce4df6`)
 - [ ] 요약 성공률과 통계 폴백 비율, 수집 처리량 측정
+- [ ] 쉼표가 들어간 제목·같은 제목 다른 위키에서의 카드 매칭
 
 ## 참고
 

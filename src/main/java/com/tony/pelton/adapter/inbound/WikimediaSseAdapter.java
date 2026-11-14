@@ -14,10 +14,14 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
 import reactor.util.retry.Retry;
+import reactor.util.retry.RetryBackoffSpec;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Component
 @ConditionalOnProperty(name = "pelton.ingest.wikimedia.enabled", havingValue = "true", matchIfMissing = true)
@@ -44,20 +48,37 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 				.build();
 	}
 
+	static RetryBackoffSpec reconnectSpec() {
+		return Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
+				.maxBackoff(Duration.ofMinutes(1))
+				.jitter(0.5)
+				.transientErrors(true);
+	}
+
 	@Override
 	public void run(String... args) {
-		webClient.get()
-				.uri(STREAM_URL)
-				.accept(MediaType.TEXT_EVENT_STREAM)
-				.retrieve()
-				.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+		AtomicLong connections = new AtomicLong();
+		AtomicBoolean awaitingFirst = new AtomicBoolean(true);
+		Flux.defer(() -> {
+					awaitingFirst.set(true);
+					return webClient.get()
+							.uri(STREAM_URL)
+							.accept(MediaType.TEXT_EVENT_STREAM)
+							.retrieve()
+							.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
+							});
 				})
-				.retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
-						.maxBackoff(Duration.ofMinutes(1))
-						.jitter(0.5)
-						.doBeforeRetry(signal -> log.warn(
-								"Wikimedia SSE 연결이 끊겼습니다. 재연결합니다. cause={}",
-								signal.failure().toString())))
+				.doOnNext(sse -> {
+					if (awaitingFirst.compareAndSet(true, false)) {
+						log.info("[SSE] 연결됨 reconnect={}", connections.incrementAndGet());
+					}
+				})
+				.retryWhen(reconnectSpec().doBeforeRetry(signal -> {
+					Throwable failure = signal.failure();
+					log.warn("Wikimedia SSE 연결이 끊겼습니다. 재연결합니다. attempt={} cause={}",
+							signal.totalRetriesInARow() + 1,
+							failure.getClass().getName() + ": " + failure.getMessage());
+				}))
 				.filter(sse -> sse.data() != null)
 				.subscribe(
 						this::dispatch,

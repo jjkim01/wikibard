@@ -43,10 +43,6 @@ dependencies {
 	testAnnotationProcessor 'org.projectlombok:lombok'
 }
 
-tasks.withType(Test).configureEach {
-	systemProperty 'logging.file.name', ''
-}
-
 tasks.named('test') {
 	useJUnitPlatform()
 }

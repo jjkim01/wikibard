@@ -70,6 +70,7 @@ export GROQ_API_KEY=...
 
 - 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
 - 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관).
+- Wikimedia 수집은 `pelton.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
 
 ## 아키텍처
 
@@ -102,7 +103,7 @@ flowchart LR
 
 ## 속보 판정 규칙
 
-`WikimediaStreamService`는 이벤트 하나를 받을 때마다 아래를 차례로 확인합니다. 창의 시각은 이벤트의 편집 시각이 아니라 컨슈머가 처리한 시각(`System.currentTimeMillis()`)입니다.
+`WikimediaStreamService`는 이벤트 하나를 받을 때마다 아래를 차례로 확인합니다. 창의 시각은 이벤트의 편집 시각이 아니라 컨슈머가 처리한 시각(주입한 `Clock`의 현재 시각, 운영 기본값은 `Clock.systemUTC()`)입니다.
 
 1. 같은 위키, 같은 문서의 최근 5분 편집이 3회 이상
 2. 그 문서의 최근 5분 고유 편집자가 2명 이상 (봇 계정도 편집자 수에 포함)
@@ -132,8 +133,8 @@ flowchart LR
 
 - **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
 - **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다.
-- **대가**: 코어가 `System.currentTimeMillis()`를 직접 불러서, 5분 만료와 쿨다운 만료를 테스트로 재현하기 어렵습니다.
-- **다음 단계**: 코어에 `java.time.Clock`을 주입해 시간 경계 테스트를 추가합니다.
+- **대가**: 시간은 생성자로 주입한 `Clock`으로 읽습니다. 테스트에서는 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다. 남은 제약은 쿨다운이 여전히 프로세스 메모리에만 있다는 점입니다.
+- **다음 단계**: 쿨다운을 포트 뒤로 옮겨 Redis 구현과 함께 검증합니다.
 
 ### 4. 브라우저 전송은 SSE
 
@@ -155,7 +156,7 @@ flowchart LR
 
 **증상 (로그로 확인)**
 
-- 오전 10:30~11:00에 요약을 `ThreadPoolTaskExecutor`(core=4, max=8) 병렬 워커로 처리하도록 바꿨습니다(`6876f66`, `2422095`).
+- 10:44에 요약을 `ThreadPoolTaskExecutor`(core=4, max=8) 병렬 워커로 처리하도록 바꾸고(`6876f66`), 11:10에 구간별 측정 로그를 추가했습니다(`2422095`).
 - 11:44 로그 6건(모델 `z-ai/glm-5.3-flash`)에서 스레드 풀 대기는 1–2ms, 위키 API는 0.69–1.43s였습니다. LLM 추론은 31.7s, 32.1s, 42.1s, 56.4s였고, 나머지 2건은 60.0s에서 OkHttp 타임아웃(`InterruptedIOException: timeout`)으로 끝났습니다.
 - 12:00:36, 12:00:50, 12:00:59에 세 건이 거의 동시에 LLM을 호출했고, 두 건이 60004ms, 60006ms에서 타임아웃으로 끝났습니다.
 - HTTP 429, 메모리 부족, 재시작으로 인한 작업 유실은 기록되지 않았습니다.
@@ -230,20 +231,28 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 
 ## 테스트
 
-`./gradlew test`로 실행합니다. 아래 개수는 2026-11-14 main 코드에서 `@Test` 메서드를 센 값입니다.
+```bash
+./gradlew unitTest   # integration 태그 제외, Docker 불필요
+./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
+```
+
+아래 개수는 2026-11-14 main 코드 기준 `@Test` 메서드를 센 값입니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
-| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행) | `InMemoryWindowStateAdapter`로 Spring 없이 단위 테스트 | 10 |
+| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`와 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
 | `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답 시 통계 폴백, 첫 시도 실패 후 1회 재시도 | 가짜 포트로 단위 테스트 | 3 |
 | `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위 | 단위 테스트 + JDK `HttpServer` 스텁 | 7 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때 | 단위 테스트 | 3 |
-| `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`, Kafka와 Redis가 실행 중이어야 통과 | 1 |
+| `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
+| `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
+| `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 1 |
 
 아직 다루지 않는 범위:
 
-- `RedisWindowStateAdapter`와 실제 Kafka 브로커를 거치는 통합 테스트
-- 5분 만료와 쿨다운 만료처럼 시간 경계에 걸린 동작
+- DLT와 컨슈머 스레드를 막지 않는 재시도
+- 장애 주입
+- 동시성
 
 ## 한계와 다음 단계
 
@@ -261,8 +270,8 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 
 - [ ] Kafka `DefaultErrorHandler` + DLT, 컨슈머 스레드를 막지 않는 재시도
 - [ ] Redis 윈도우를 Lua 스크립트로 원자화, 쿨다운을 `SET NX PX`로 이동
-- [ ] 코어에 `Clock` 주입, 시간 경계 테스트
-- [ ] Testcontainers로 Kafka·Redis 통합 테스트
+- [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`269e87e`)
+- [x] Testcontainers로 Kafka·Redis 통합 테스트 (`9ce4df6`)
 - [ ] 요약 성공률과 통계 폴백 비율, 수집 처리량 측정
 
 ## 참고

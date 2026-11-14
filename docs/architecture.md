@@ -33,13 +33,13 @@ flowchart TD
 
 수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 먼저 보낸 뒤, 요약 작업을 `wiki-burst-summary`(파티션 1, 복제 1)에 넣습니다. 요약 컨슈머가 그 작업을 한 건씩 처리합니다.
 
-원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5)로 재연결하며, `Last-Event-ID`는 쓰지 않습니다.
+원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5)로 재연결하며, `Last-Event-ID`는 쓰지 않습니다. `pelton.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
 
 ---
 
 ## 2. 수집과 속보 판정
 
-창의 시각은 이벤트 필드 `timestamp`가 아니라, `WikimediaStreamService.process`가 호출된 시점의 `System.currentTimeMillis()`입니다.
+창의 시각은 이벤트 필드 `timestamp`가 아니라, `WikimediaStreamService.process`가 호출된 시점의 주입한 `Clock`의 현재 시각(`clock.millis()`)입니다.
 
 ### 2.1 1차 필터
 
@@ -144,7 +144,7 @@ com.tony.pelton
 │                       ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
 │       ├── ai          SpringAiSummaryAdapter
 │       └── sse         SoundscapeSseBroadcaster
-└── config              CoreConfig, KafkaConfig
+└── config              CoreConfig, KafkaConfig, ClockConfig
 ```
 
 포트 구현은 `CoreConfig`가 묶습니다. 창 저장의 기본 빈은 `@Primary`인 `RedisWindowStateAdapter`이고, 테스트에서는 `InMemoryWindowStateAdapter`가 같은 포트를 대신합니다.

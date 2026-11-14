@@ -2,17 +2,9 @@
 
 전 세계 위키백과 편집 스트림을 소리로 듣고, 편집이 몰리는 문서를 속보로 잡아 두 줄로 요약하는 로컬 관제 시스템입니다.
 
-Wikimedia EventStreams의 `recentchange`를 Kafka로 완충한 뒤, Redis ZSET 5분 창으로 속보를 판정합니다. 통계 카드는 SSE로 바로 보내고, 요약은 단일 파티션 Kafka 큐에서 한 건씩 처리합니다. 요약은 MediaWiki 리비전 목록과 누적 compare(호출 2회)를 모아 Groq OpenAI 호환 API(기본 모델 `openai/gpt-oss-120b`)로 만듭니다.
+Wikimedia EventStreams의 `recentchange`를 Kafka로 완충한 뒤, Redis ZSET 5분 창으로 속보를 판정합니다. 통계 카드는 SSE로 바로 보내고, 요약은 단일 파티션 Kafka 큐에서 한 건씩 처리합니다. 요약은 MediaWiki 리비전 목록과 누적 compare(최대 2회)를 모아 Groq OpenAI 호환 API(기본 모델 `openai/gpt-oss-120b`)로 만듭니다.
 
-![대시보드 실행 화면](docs/images/dashboard.png)
-
-<!-- 실측 후 기입: 로컬에서 캡처한 화면을 docs/images/dashboard.png 에 두세요. 왼쪽은 실시간 편집 피드와 캔버스, 오른쪽은 속보 카드가 보이게 찍습니다. API 키나 터미널 비밀값이 들어가지 않게 합니다. -->
-
-![속보 카드가 요약으로 갱신되는 모습](docs/images/burst-summary.gif)
-
-<!-- 실측 후 기입: (AI 대기 중) → (AI 분석 중...) → (AI 요약 · Xs) 또는 (통계 요약) 변화가 보이게 10~20초 GIF를 녹화합니다. 사운드스케이프는 소리가 핵심이라, 가능하면 소리 있는 짧은 영상을 아래에 링크하세요. -->
-
-<!-- 실측 후 기입: 소리 포함 영상 링크 -->
+실행 화면 캡처와 속보 카드 GIF는 이 저장소에 없습니다. 로컬에서 `http://localhost:8080`을 열면 편집 피드와 속보 카드를 볼 수 있습니다.
 
 ## 아키텍처
 
@@ -91,7 +83,7 @@ com.tony.pelton
 | 프론트엔드 | 정적 `index.html`, HTML5 Canvas, Howler.js(Web Audio) |
 | 빌드 | Gradle Wrapper |
 
-모델 교체 경위와 당시 로컬 측정은 아래 [모델 전환 경위](#모델-전환-경위-당시-측정)에 적었습니다. 현재 Groq 환경의 구간별 평균은 [측정](#측정) 표에 따로 채웁니다.
+모델 교체 경위와 당시 로컬 측정은 아래 [모델 전환 경위](#모델-전환-경위-당시-측정)에 적었습니다.
 
 ## 로컬 실행
 
@@ -111,7 +103,7 @@ export GROQ_API_KEY=...
 ```
 
 - 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
-- 테스트: `./gradlew test`. `PeltonApplicationTests`는 `@SpringBootTest`라 Kafka·Redis가 떠 있어야 통과하기 쉽습니다. <!-- 실측 후 기입: 로컬 테스트 결과 -->
+- 테스트: `./gradlew test`. `PeltonApplicationTests`는 `@SpringBootTest`라 Kafka·Redis가 떠 있어야 통과하기 쉽습니다.
 - 로그: `logs/pelton.log` (일 단위·10MB 롤링, 7일 보관)
 
 ## 환경 변수
@@ -153,7 +145,7 @@ Kafka 주소(`localhost:9092`)는 `application.properties`에 있고, Redis는 S
 
 ### 5. 누적 diff는 리비전 조회 + compare
 
-N번 diff를 부르지 않습니다. `action=query&prop=revisions`로 최근 리비전 N개(최대 50)를 받은 뒤, 가장 오래된 리비전의 `parentid`부터 최신 `revid`까지 `action=compare`를 한 번 부릅니다. MediaWiki 호출은 편집 수와 상관없이 2회로 고정됩니다. 추가된 줄만 평문으로 바꿔 500자로 자릅니다. 삭제된 내용은 요약에 들어가지 않고, 「최근 N개 리비전」이 꼭 「최근 5분」과 같지는 않습니다.
+N번 diff를 부르지 않습니다. `action=query&prop=revisions`로 최근 리비전 N개(최대 50)를 받은 뒤, 가장 오래된 리비전의 `parentid`부터 최신 `revid`까지 `action=compare`를 한 번 부릅니다. MediaWiki 호출은 최대 2회 (parentid와 revid가 같으면 compare 생략)입니다. 추가된 줄만 평문으로 바꿔 500자로 자릅니다. 삭제된 내용은 요약에 들어가지 않고, 「최근 N개 리비전」이 꼭 「최근 5분」과 같지는 않습니다.
 
 ## 모델 전환 경위 (당시 측정)
 

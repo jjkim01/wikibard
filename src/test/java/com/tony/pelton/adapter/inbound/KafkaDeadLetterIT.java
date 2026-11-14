@@ -43,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -107,6 +108,8 @@ class KafkaDeadLetterIT {
 		long originalOffset = headerLong(dead, KafkaHeaders.DLT_ORIGINAL_OFFSET);
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(healthy), eq("원인\n전말"), anyLong());
+		verify(articleSummaryPort, times(2)).summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any());
+		verify(notificationPort, times(1)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
 		assertTrue(awaitCommittedOffset(originalOffset + 1L));
 	}
 
@@ -152,6 +155,7 @@ class KafkaDeadLetterIT {
 				if (committed != null && committed.offset() >= minimum) {
 					return true;
 				}
+				Thread.sleep(200);
 			}
 		}
 		return false;

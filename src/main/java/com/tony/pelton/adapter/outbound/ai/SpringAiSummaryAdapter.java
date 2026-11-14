@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
 
 /**
  * 위키미디어 리비전과 누적 diff를 모은 뒤 Spring AI로 두 줄 속보를 만든다.
- * 키가 없거나 호출이 실패하면 빈 문자열을 돌려, 코어가 기존 통계 문구를 쓰게 한다.
+ * 키가 없거나 재료를 모으지 못하면 빈 문자열을 돌려주고, 모델 호출이 실패하면 SummaryUnavailableException을 던진다.
  */
 @Component
 public class SpringAiSummaryAdapter implements ArticleSummaryPort {
@@ -87,14 +87,22 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 			List<String> comments = recentComments == null ? List.of() : recentComments;
 			String diff = cumulativeDiffText == null ? "" : cumulativeDiffText;
 			if (comments.isEmpty() || diff.isBlank()) {
-				RevisionWindow window = fetchWindow(wiki, title, editCount, watch);
-				if (window != null) {
-					if (comments.isEmpty()) {
-						comments = window.comments();
+				try {
+					RevisionWindow window = fetchWindow(wiki, title, editCount, watch);
+					if (window != null) {
+						if (comments.isEmpty()) {
+							comments = window.comments();
+						}
+						if (diff.isBlank()) {
+							diff = window.diffText();
+						}
 					}
-					if (diff.isBlank()) {
-						diff = window.diffText();
-					}
+				}
+				catch (RuntimeException ex) {
+					stop(watch);
+					log.warn("위키 재료를 모으지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
+					comments = List.of();
+					diff = "";
 				}
 			}
 			else {
@@ -106,21 +114,20 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 				return new ArticleSummaryResult("", watch.getTotalTimeMillis());
 			}
 			watch.start("llm_inference");
-			String content;
 			try {
-				content = chatClient.prompt(new Prompt(List.of(
+				String content = chatClient.prompt(new Prompt(List.of(
 						new SystemMessage(SYSTEM_PROMPT),
 						new UserMessage(userPrompt(wiki, title, editCount, comments, diff)))))
 						.call()
 						.content();
+				watch.stop();
+				return new ArticleSummaryResult(twoLines(content), watch.getTotalTimeMillis());
 			}
 			catch (RuntimeException ex) {
 				stop(watch);
-				log.warn("속보 요약을 만들지 못했습니다. wiki={} title={}", wiki, title, ex);
+				log.warn("속보 요약을 만들지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
 				throw new SummaryUnavailableException(ex);
 			}
-			watch.stop();
-			return new ArticleSummaryResult(twoLines(content), watch.getTotalTimeMillis());
 		}
 		finally {
 			logPerf(traceId, wiki, title, watch);

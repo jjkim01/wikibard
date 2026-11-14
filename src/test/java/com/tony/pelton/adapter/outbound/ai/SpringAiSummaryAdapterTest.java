@@ -1,8 +1,13 @@
 package com.tony.pelton.adapter.outbound.ai;
 
 import com.sun.net.httpserver.HttpServer;
+import com.tony.pelton.core.port.out.ArticleSummaryResult;
+import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.OutputStream;
@@ -13,7 +18,13 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 
 class SpringAiSummaryAdapterTest {
 
@@ -116,6 +127,43 @@ class SpringAiSummaryAdapterTest {
 	@Test
 	void returnsNullWhenTheRevisionPayloadHasNoPages() {
 		assertNull(SpringAiSummaryAdapter.parseRevisions(json.readTree("{\"query\":{\"pages\":[]}}")));
+	}
+
+	@Test
+	void throwsSummaryUnavailableWhenTheModelCallFails() {
+		RuntimeException timeout = new RuntimeException("timeout");
+		ChatClient chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
+		when(chatClient.prompt(any(Prompt.class)).call().content()).thenThrow(timeout);
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build());
+
+		SummaryUnavailableException ex = assertThrows(SummaryUnavailableException.class,
+				() -> adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of("주석"), "본문"));
+
+		assertSame(timeout, ex.getCause());
+	}
+
+	@Test
+	void returnsTwoLinesWhenTheModelAnswers() {
+		ChatClient chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
+		when(chatClient.prompt(any(Prompt.class)).call().content()).thenReturn("원인\n전말\n셋째");
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build());
+
+		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of("주석"), "본문");
+
+		assertEquals("원인\n전말", result.text());
+	}
+
+	@Test
+	void returnsEmptyWhenMaterialCannotBeCollected() {
+		ChatClient chatClient = mock(ChatClient.class);
+		WebClient webClient = WebClient.builder()
+				.exchangeFunction(request -> Mono.error(new IllegalStateException("connection refused")))
+				.build();
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", webClient);
+
+		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of(), "");
+
+		assertEquals("", result.text());
 	}
 
 }

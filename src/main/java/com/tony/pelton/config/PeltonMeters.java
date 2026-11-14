@@ -22,6 +22,14 @@ public final class PeltonMeters {
 
 	public static final String KAFKA_DLT = "pelton.kafka.dlt";
 
+	public static final String INGEST_EVENTS = "pelton.ingest.events";
+
+	public static final String INGEST_PUBLISH_FAILURES = "pelton.ingest.publish.failures";
+
+	public static final String INGEST_SSE_CONNECTIONS = "pelton.ingest.sse.connections";
+
+	public static final String CONSUME_EVENTS = "pelton.consume.events";
+
 	public static final String TAG_RESULT = "result";
 
 	public static final String TAG_TOPIC = "topic";
@@ -34,7 +42,21 @@ public final class PeltonMeters {
 
 	public static final String STATS_PUBLISH_FAILED = "stats_publish_failed";
 
+	public static final String PUBLISHED = "published";
+
+	public static final String FILTERED = "filtered";
+
+	public static final String PARSE_FAILED = "parse_failed";
+
+	public static final String ARTICLE = "article";
+
+	public static final String SKIPPED = "skipped";
+
 	private static final List<String> OUTCOMES = List.of(AI, STATS_EMPTY, STATS_EXHAUSTED, STATS_PUBLISH_FAILED);
+
+	private static final List<String> INGEST_RESULTS = List.of(PUBLISHED, FILTERED, PARSE_FAILED);
+
+	private static final List<String> CONSUME_RESULTS = List.of(ARTICLE, SKIPPED);
 
 	private static final List<String> TOPICS = List.of(
 			KafkaConfig.WIKI_RECENTCHANGE_TOPIC,
@@ -49,6 +71,14 @@ public final class PeltonMeters {
 		}
 		Timer.builder(SUMMARY_DURATION).register(registry);
 		Timer.builder(SUMMARY_QUEUE_WAIT).register(registry);
+		Counter.builder(INGEST_PUBLISH_FAILURES).register(registry);
+		Counter.builder(INGEST_SSE_CONNECTIONS).register(registry);
+		for (String result : INGEST_RESULTS) {
+			Counter.builder(INGEST_EVENTS).tag(TAG_RESULT, result).register(registry);
+		}
+		for (String result : CONSUME_RESULTS) {
+			Counter.builder(CONSUME_EVENTS).tag(TAG_RESULT, result).register(registry);
+		}
 		for (String topic : TOPICS) {
 			Counter.builder(KAFKA_DELIVERY_FAILURES).tag(TAG_TOPIC, topic).register(registry);
 			Counter.builder(KAFKA_DLT).tag(TAG_TOPIC, topic).register(registry);
@@ -76,6 +106,28 @@ public final class PeltonMeters {
 
 	public static void dlt(MeterRegistry registry, String topic) {
 		incrementKnownTopic(registry, KAFKA_DLT, topic);
+	}
+
+	public static void ingest(MeterRegistry registry, String result) {
+		if (!INGEST_RESULTS.contains(result)) {
+			return;
+		}
+		registry.counter(INGEST_EVENTS, TAG_RESULT, result).increment();
+	}
+
+	public static void ingestPublishFailure(MeterRegistry registry) {
+		registry.counter(INGEST_PUBLISH_FAILURES).increment();
+	}
+
+	public static void sseConnection(MeterRegistry registry) {
+		registry.counter(INGEST_SSE_CONNECTIONS).increment();
+	}
+
+	public static void consume(MeterRegistry registry, String result) {
+		if (!CONSUME_RESULTS.contains(result)) {
+			return;
+		}
+		registry.counter(CONSUME_EVENTS, TAG_RESULT, result).increment();
 	}
 
 	private static void incrementKnownTopic(MeterRegistry registry, String name, String topic) {

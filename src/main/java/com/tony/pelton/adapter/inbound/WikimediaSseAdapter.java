@@ -2,6 +2,7 @@ package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.inbound.dto.WikimediaChangeDto;
 import com.tony.pelton.config.KafkaConfig;
+import com.tony.pelton.config.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,8 @@ import reactor.core.publisher.Flux;
 import reactor.util.retry.Retry;
 import reactor.util.retry.RetryBackoffSpec;
 import tools.jackson.databind.ObjectMapper;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -44,6 +47,8 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 
 	private final WebClient webClient;
 
+	private final MeterRegistry meterRegistry;
+
 	private final AtomicReference<String> lastEventId = new AtomicReference<>();
 
 	private Disposable subscription;
@@ -52,15 +57,23 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 	public WikimediaSseAdapter(
 			KafkaTemplate<String, String> kafkaTemplate,
 			ObjectMapper objectMapper,
-			@Value("${pelton.ingest.wikimedia.url:https://stream.wikimedia.org/v2/stream/recentchange}") String streamUrl) {
-		this(kafkaTemplate, objectMapper, streamUrl, defaultWebClient());
+			@Value("${pelton.ingest.wikimedia.url:https://stream.wikimedia.org/v2/stream/recentchange}") String streamUrl,
+			MeterRegistry meterRegistry) {
+		this(kafkaTemplate, objectMapper, streamUrl, defaultWebClient(), meterRegistry);
 	}
 
-	WikimediaSseAdapter(KafkaTemplate<String, String> kafkaTemplate, ObjectMapper objectMapper, String streamUrl, WebClient webClient) {
+	WikimediaSseAdapter(
+			KafkaTemplate<String, String> kafkaTemplate,
+			ObjectMapper objectMapper,
+			String streamUrl,
+			WebClient webClient,
+			MeterRegistry meterRegistry) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.streamUrl = streamUrl;
 		this.webClient = webClient;
+		this.meterRegistry = meterRegistry;
+		PeltonMeters.register(meterRegistry);
 	}
 
 	private static WebClient defaultWebClient() {
@@ -105,7 +118,14 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 				})
 				.doOnNext(sse -> {
 					if (awaitingFirst.compareAndSet(true, false)) {
-						log.info("[SSE] 연결됨 reconnect={}", connections.incrementAndGet());
+						long seen = connections.incrementAndGet();
+						PeltonMeters.sseConnection(meterRegistry);
+						if (seen == 1L) {
+							log.info("[SSE] 연결됨");
+						}
+						else {
+							log.info("[SSE] 재연결됨 reconnect={}", seen - 1L);
+						}
 					}
 				})
 				.doOnError(error -> {
@@ -142,6 +162,7 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 		try {
 			WikimediaChangeDto data = objectMapper.readValue(body, WikimediaChangeDto.class);
 			if (!isWikipedia(data.serverName())) {
+				PeltonMeters.ingest(meterRegistry, PeltonMeters.FILTERED);
 				// 걸러낸 이벤트도 스트림 위치는 진행한다. 재연결 때 같은 이벤트를 다시 받지 않기 위해서다.
 				remember(sse);
 				return;
@@ -152,13 +173,16 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 			kafkaTemplate.send(KafkaConfig.WIKI_RECENTCHANGE_TOPIC, key, value)
 					.whenComplete((result, ex) -> {
 						if (ex != null) {
+							PeltonMeters.ingestPublishFailure(meterRegistry);
 							log.warn("wiki-recentchange 발행에 실패했습니다. key={}", key, ex);
 						}
 					});
+			PeltonMeters.ingest(meterRegistry, PeltonMeters.PUBLISHED);
 			// 발행 성공 콜백까지 기다리지 않는다. send를 호출한 직후의 스트림 위치를 기억한다.
 			remember(sse);
 		}
 		catch (RuntimeException ex) {
+			PeltonMeters.ingest(meterRegistry, PeltonMeters.PARSE_FAILED);
 			log.warn("recentchange 이벤트를 건너뜁니다.", ex);
 		}
 	}

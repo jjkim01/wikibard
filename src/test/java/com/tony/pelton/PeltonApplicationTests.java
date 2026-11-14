@@ -47,6 +47,11 @@ class PeltonApplicationTests {
 		assertTrue(response.body().contains("availableTags"), response.body());
 		assertTrue(response.body().contains("\"result\""), response.body());
 		assertFalse(meterRegistry.find("spring.kafka.listener").timers().isEmpty());
+
+		HttpResponse<String> consume = HttpClient.newHttpClient().send(
+				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics/pelton.consume.events")).GET().build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertEquals(200, consume.statusCode());
 	}
 
 }

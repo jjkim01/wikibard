@@ -1,6 +1,9 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.sun.net.httpserver.HttpServer;
+import com.tony.pelton.config.PeltonMeters;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -56,7 +59,7 @@ class WikimediaSseAdapterTest {
 		AtomicReference<String> resume = new AtomicReference<>();
 		byte[] event = """
 				id: ["x",0]
-				data: {"wiki":"enwiki","title":"Pelton","type":"edit","namespace":0}
+				data: {"wiki":"enwiki","title":"Pelton","type":"edit","namespace":0,"server_name":"en.wikipedia.org"}
 
 				""".getBytes(StandardCharsets.UTF_8);
 		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -78,18 +81,23 @@ class WikimediaSseAdapterTest {
 		when(kafkaTemplate.send(anyString(), anyString(), anyString()))
 				.thenReturn(CompletableFuture.completedFuture(null));
 		int port = server.getAddress().getPort();
+		SimpleMeterRegistry registry = new SimpleMeterRegistry();
 		WikimediaSseAdapter adapter = new WikimediaSseAdapter(
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
-				WebClient.create());
+				WebClient.create(),
+				registry);
 		try {
 			adapter.run();
 			long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-			while (resume.get() == null && System.nanoTime() < deadline) {
+			while ((resume.get() == null || registry.counter(PeltonMeters.INGEST_SSE_CONNECTIONS).count() < 2d)
+					&& System.nanoTime() < deadline) {
 				Thread.sleep(50);
 			}
 			assertEquals("[\"x\",0]", resume.get(), "requests=" + requests.get());
+			assertTrue(count(registry, PeltonMeters.INGEST_EVENTS, PeltonMeters.PUBLISHED) >= 1d);
+			assertTrue(registry.counter(PeltonMeters.INGEST_SSE_CONNECTIONS).count() >= 2d);
 		}
 		finally {
 			adapter.dispose();
@@ -121,11 +129,13 @@ class WikimediaSseAdapterTest {
 		when(kafkaTemplate.send(anyString(), anyString(), anyString()))
 				.thenReturn(CompletableFuture.completedFuture(null));
 		int port = server.getAddress().getPort();
+		SimpleMeterRegistry registry = new SimpleMeterRegistry();
 		WikimediaSseAdapter adapter = new WikimediaSseAdapter(
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
-				WebClient.create());
+				WebClient.create(),
+				registry);
 		try {
 			adapter.run();
 			long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
@@ -134,6 +144,8 @@ class WikimediaSseAdapterTest {
 			}
 			assertTrue(requests.get() >= 2, "requests=" + requests.get());
 			verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+			assertTrue(count(registry, PeltonMeters.INGEST_EVENTS, PeltonMeters.FILTERED) >= 1d);
+			assertEquals(0d, count(registry, PeltonMeters.INGEST_EVENTS, PeltonMeters.PUBLISHED));
 		}
 		finally {
 			adapter.dispose();
@@ -178,7 +190,8 @@ class WikimediaSseAdapterTest {
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
-				WebClient.create());
+				WebClient.create(),
+				new SimpleMeterRegistry());
 		try {
 			adapter.run();
 			long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
@@ -192,6 +205,57 @@ class WikimediaSseAdapterTest {
 			adapter.dispose();
 			server.stop(0);
 		}
+	}
+
+	@Test
+	void countsAnUnparseableEventWithoutPublishing() throws Exception {
+		AtomicInteger requests = new AtomicInteger();
+		byte[] event = """
+				id: ["bad",1]
+				data: not-json
+
+				""".getBytes(StandardCharsets.UTF_8);
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/stream", exchange -> {
+			requests.incrementAndGet();
+			exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+			exchange.sendResponseHeaders(200, event.length + 32);
+			try (OutputStream output = exchange.getResponseBody()) {
+				output.write(event);
+				output.flush();
+			}
+		});
+		server.start();
+		@SuppressWarnings("unchecked")
+		KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
+		when(kafkaTemplate.send(anyString(), anyString(), anyString()))
+				.thenReturn(CompletableFuture.completedFuture(null));
+		int port = server.getAddress().getPort();
+		SimpleMeterRegistry registry = new SimpleMeterRegistry();
+		WikimediaSseAdapter adapter = new WikimediaSseAdapter(
+				kafkaTemplate,
+				JsonMapper.builder().build(),
+				"http://127.0.0.1:" + port + "/stream",
+				WebClient.create(),
+				registry);
+		try {
+			adapter.run();
+			long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+			while (count(registry, PeltonMeters.INGEST_EVENTS, PeltonMeters.PARSE_FAILED) < 1d && System.nanoTime() < deadline) {
+				Thread.sleep(50);
+			}
+			assertTrue(count(registry, PeltonMeters.INGEST_EVENTS, PeltonMeters.PARSE_FAILED) >= 1d, "requests=" + requests.get());
+			verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+		}
+		finally {
+			adapter.dispose();
+			server.stop(0);
+		}
+	}
+
+	private static double count(SimpleMeterRegistry registry, String name, String result) {
+		Counter counter = registry.find(name).tag(PeltonMeters.TAG_RESULT, result).counter();
+		return counter == null ? 0d : counter.count();
 	}
 
 }

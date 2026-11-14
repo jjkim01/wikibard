@@ -1,7 +1,9 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
+import com.tony.pelton.config.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class WikimediaKafkaConsumerTest {
 
 	private final JsonMapper json = JsonMapper.builder().build();
+
+	private SimpleMeterRegistry registry;
 
 	@Test
 	void rethrowsWhenThePayloadIsMalformed() {
@@ -44,13 +48,38 @@ class WikimediaKafkaConsumerTest {
 		consumer.consume(json.writeValueAsString(talk));
 
 		assertEquals(0, calls.get());
+		assertEquals(1d, registry.counter(PeltonMeters.CONSUME_EVENTS, PeltonMeters.TAG_RESULT, PeltonMeters.SKIPPED).count());
+	}
+
+	@Test
+	void countsAnArticleEditAfterTheCoreAcceptsIt() throws Exception {
+		AtomicInteger calls = new AtomicInteger();
+		WikimediaKafkaConsumer consumer = consumer(calls);
+		WikimediaChangeEvent article = new WikimediaChangeEvent(
+				"1",
+				"enwiki",
+				"Pelton",
+				"editor",
+				false,
+				Instant.parse("2026-11-14T00:00:00Z"),
+				"요약",
+				0,
+				"edit",
+				"https://en.wikipedia.org/wiki/Pelton");
+
+		consumer.consume(json.writeValueAsString(article));
+
+		assertEquals(1, calls.get());
+		assertEquals(1d, registry.counter(PeltonMeters.CONSUME_EVENTS, PeltonMeters.TAG_RESULT, PeltonMeters.ARTICLE).count());
 	}
 
 	private WikimediaKafkaConsumer consumer(AtomicInteger calls) {
+		registry = new SimpleMeterRegistry();
 		return new WikimediaKafkaConsumer(
 				event -> calls.incrementAndGet(),
 				new SoundscapeSseBroadcaster(json),
-				json);
+				json,
+				registry);
 	}
 
 }

@@ -69,6 +69,13 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 				.build();
 	}
 
+	static boolean isWikipedia(String serverName) {
+		if (serverName == null || !serverName.endsWith(".wikipedia.org")) {
+			return false;
+		}
+		return !"test.wikipedia.org".equals(serverName) && !"test2.wikipedia.org".equals(serverName);
+	}
+
 	static RetryBackoffSpec reconnectSpec() {
 		return Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
 				.maxBackoff(Duration.ofMinutes(1))
@@ -126,6 +133,11 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 		}
 		try {
 			WikimediaChangeDto data = objectMapper.readValue(body, WikimediaChangeDto.class);
+			if (!isWikipedia(data.serverName())) {
+				// 걸러낸 이벤트도 스트림 위치는 진행한다. 재연결 때 같은 이벤트를 다시 받지 않기 위해서다.
+				remember(sse);
+				return;
+			}
 			WikimediaChangeEvent event = data.toDomain();
 			String key = event.wiki() + ":" + event.title();
 			String value = objectMapper.writeValueAsString(event);

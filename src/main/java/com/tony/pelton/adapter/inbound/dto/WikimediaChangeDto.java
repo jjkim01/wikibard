@@ -21,7 +21,8 @@ public record WikimediaChangeDto(
 		Boolean bot,
 		String wiki,
 		Integer namespace,
-		@JsonProperty("title_url") String titleUrl
+		@JsonProperty("title_url") String titleUrl,
+		@JsonProperty("server_name") String serverName
 ) {
 
 	@JsonIgnoreProperties(ignoreUnknown = true)

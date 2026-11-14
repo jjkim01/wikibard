@@ -111,7 +111,7 @@ flowchart LR
 1. 같은 위키, 같은 문서의 최근 5분 편집이 3회 이상
 2. 그 문서의 최근 5분 고유 편집자가 2명 이상 (봇 계정도 편집자 수에 포함)
 3. 사람 편집이 1회 이상 (전체 편집 수 − 봇 편집 수 ≥ 1)
-4. 같은 문서는 알림 후 5분 동안 다시 알리지 않음 (쿨다운, 프로세스 메모리)
+4. 같은 문서는 알림 후 5분 동안 다시 알리지 않음 (쿨다운, Redis `SET NX PX`)
 5. 같은 제목이 최근 5분 안에 서로 다른 위키 2곳 이상에서 편집되었으면 글로벌 속보, 아니면 단일 언어 속보
 
 코어에 들어오기 전에 `WikimediaKafkaConsumer`가 본문(namespace 0)의 `edit`/`new`만 남깁니다. 식별자가 `wiki`로 끝나지 않는 위키와 `wikidatawiki`, `commonswiki`는 버립니다.
@@ -127,17 +127,26 @@ flowchart LR
 
 ### 2. 슬라이딩 윈도우를 Redis ZSET으로
 
-- **선택**: 문서별 키에 score=처리 시각(ms), member=이벤트 ID로 `ZADD`하고, 조회할 때 5분보다 오래된 항목을 지운 뒤 `ZCOUNT`로 셉니다. 키 TTL은 10분입니다. 고유 편집자, 봇 편집, 글로벌 판정도 같은 방식으로 별도 키를 씁니다.
-- **얻은 것**: 고정 구간과 달리 경계에서 끊기지 않는 5분 창을 얻습니다. 앱을 재시작해도 윈도우 상태는 Redis에 남습니다.
-- **대가**: `ZADD`, `EXPIRE`, `ZREMRANGEBYSCORE`, `ZCOUNT`를 따로 호출하므로 원자적이지 않고, 이벤트 하나에 왕복이 여러 번 생깁니다. 쿨다운은 Redis가 아니라 코어의 `ConcurrentHashMap`이라 재시작하면 사라지고, 인스턴스끼리 공유되지 않습니다. 처리 시각 기준이라 Kafka lag가 한꺼번에 풀리면 흩어진 편집이 5분 안에 몰린 것처럼 보일 수 있습니다.
-- **다음 단계**: 기록·정리·카운트를 Lua 스크립트 한 번으로 묶고, 쿨다운을 Redis `SET NX PX`로 옮깁니다.
+- **선택**: 문서·봇·사용자·글로벌 키의 기록, 정리, 카운트를 Lua 스크립트 하나(`EVALSHA`)로 실행합니다. score는 처리 시각(ms), 문서 멤버는 이벤트 ID, 키 TTL은 10분입니다. 쿨다운은 `SET NX PX`로 잡고, 값에는 앱 `Clock` 기준 until(`now + 5분`)을 넣습니다.
+- **얻은 것**: 고정 구간과 달리 경계에서 끊기지 않는 5분 창을 얻습니다. 앱을 재시작해도 윈도우와 쿨다운이 Redis에 남고, 인스턴스끼리 쿨다운을 공유합니다.
+- **대가**: 스크립트가 키 4개를 다루므로 Redis Cluster에서는 같은 슬롯이어야 하는데, 지금은 단일 노드를 전제로 합니다. 처리 시각 기준이라 Kafka lag가 한꺼번에 풀리면 흩어진 편집이 5분 안에 몰린 것처럼 보일 수 있습니다. 쿨다운의 재오픈 판단은 앱 `Clock`이고 `PX` 만료는 Redis 서버 시계라, 두 시계가 어긋나면 경계가 흔들립니다.
+- **다음 단계**: 클러스터로 나누면 스크립트의 키를 같은 해시 슬롯에 두는 해시 태그가 필요합니다.
+
+이벤트 한 건의 Redis 왕복은 템플릿 명령 호출 수입니다. 파이프라인을 쓰지 않고, 스크립트는 워밍업 뒤에 센 값입니다(출처: `RedisRoundTripIT`, 2026-11-14). 변경 전은 명령을 나누어 호출하던 때이고, 변경 후는 윈도우 스크립트와 쿨다운 스크립트입니다. 지연 시간은 재지 않았습니다.
+
+| 시나리오 | 변경 전 | 변경 후 |
+| :--- | ---: | ---: |
+| 속보가 아닌 사람 편집 | 8 | 1 |
+| 속보가 아닌 봇 편집 | 10 | 1 |
+| 속보를 여는 편집 | 14 | 2 |
+| 쿨다운 중인 편집 | 12 | 2 |
 
 ### 3. 헥사고날 코어
 
-- **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
+- **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `CooldownPort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
 - **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
-- **대가**: 쿨다운은 여전히 코어의 프로세스 메모리에만 있어 재시작하면 사라지고 인스턴스끼리 공유되지 않습니다.
-- **다음 단계**: 쿨다운을 포트 뒤로 옮겨 Redis 구현과 함께 검증합니다.
+- **대가**: 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다.
+- **다음 단계**: `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
 
 ### 4. 브라우저 전송은 SSE
 
@@ -188,7 +197,7 @@ flowchart LR
 
 **확인**
 
-- 2026-11-14 로컬 실행(n=38)에서 요약 1회 합계 중앙값 2.23s, LLM 구간 중앙값 1.12s였습니다(측정).
+- 2026-11-14 로컬 실행(n=38)에서 요약 1회 합계 중앙값 2.23s, LLM 구간 중앙값 1.12s였습니다([측정](#측정)).
 - 현재 설정은 `spring.ai.openai.timeout=15s`, `max-retries=0`입니다.
 
 **배운 점**
@@ -213,13 +222,13 @@ flowchart LR
 
 **배운 점**: 외부 스키마의 선택 필드는 래퍼 타입으로 받습니다. 한 건의 실패가 스트림 전체로 번지지 않도록 실패 범위를 메시지 단위로 좁힙니다.
 
-### 3. SSE 재연결이 점점 늦어짐
+### 3. SSE 재연결 대기가 누적되는 설정
 
 **증상**: 약 15분 간격으로 끊김 WARN이 남고, 재연결이 성공했다는 로그는 없었습니다.
 
 **원인**: `transientErrors` 없이 실행 이후 누적 재시도 횟수로 지연을 계산했습니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서, "Server-side enforced timeout").
 
-**조치**: `273f5ce`에서 `transientErrors(true)`를 켰고, `ab2b484`에서 `Last-Event-ID`로 이어 받습니다.
+**조치**: `273f5ce`에서 `transientErrors(true)`를 켰고, `ab2b484`에서 `Last-Event-ID`로 이어 받습니다. `f5d4744`에서 서버가 4xx로 이어 받기 위치를 거절하면 그 위치를 비우고 최신 위치부터 다시 받습니다.
 
 **확인**: 단위 테스트로 백오프 설정과 재연결 헤더를 확인했습니다.
 
@@ -263,15 +272,18 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
-| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`와 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
+| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`, `InMemoryCooldownAdapter`, 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
 | `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답의 즉시 통계 폴백, 요약 불가 예외 전파, 잘못된 JSON, 빈 페이로드, 소진 후 통계 폴백 | 가짜 포트로 단위 테스트 | 6 |
 | `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 코어를 부르지 않음 | 단위 테스트 | 2 |
-| `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기, 위키백과가 아닌 이벤트는 발행하지 않음 | 단위 테스트 + JDK `HttpServer` 스텁 | 4 |
+| `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 발행하지 않음 | 단위 테스트 + JDK `HttpServer` 스텁 | 5 |
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
 | `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같음 | Spring 없이 단위 테스트 | 1 |
-| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException` | 단위 테스트 + JDK `HttpServer` 스텁 | 10 |
+| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 11 |
+| `InMemoryCooldownAdapterTest` | 쿨다운이 `until == now`이면 다시 열림 | Spring 없이 단위 테스트 | 1 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때, `server_name` 읽기 | 단위 테스트 | 4 |
-| `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
+| `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL, Lua 관찰의 5분 경계·사용자 수·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 9 |
+| `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
+| `RedisCooldownAdapterIT` | until 시각의 재오픈, 인스턴스 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
 | `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT, 시도 2회(재시도 1회) 후 DLT와 오프셋 진행, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
 | `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 1 |
@@ -299,7 +311,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 - [x] Kafka `DefaultErrorHandler` + DLT, 제한된 재시도 (`ea9a0b5`)
 - [x] SSE `Last-Event-ID` 이어 받기 (`ab2b484`)
 - [ ] 비차단 재시도(재시도 토픽)와 DLT 재처리
-- [ ] Redis 윈도우를 Lua 스크립트로 원자화, 쿨다운을 `SET NX PX`로 이동
+- [x] Redis 윈도우를 Lua 스크립트로 원자화 (`2a48e0d`), 쿨다운을 `SET NX PX`로 이동 (`3136b52`)
 - [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`269e87e`)
 - [x] Testcontainers로 Kafka·Redis 통합 테스트 (`9ce4df6`)
 - [ ] 요약 성공률과 통계 폴백 비율, 수집 처리량 측정

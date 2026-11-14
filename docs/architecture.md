@@ -60,7 +60,7 @@ flowchart TD
 - 최근 5분 편집 3회 이상 (`count >= 3`)
 - 최근 5분 고유 편집자 2명 이상. 멤버가 `event.user()`라서 봇 계정도 고유 편집자 수에 포함됩니다.
 - 사람 편집 1회 이상. `userCount = count - botCount`가 0이면 알리지 않으며, 이 경우 쿨다운도 걸지 않습니다.
-- 같은 키의 쿨다운 5분. 쿨다운은 코어의 `ConcurrentHashMap`이라 프로세스 메모리에만 있습니다.
+- 같은 문서의 쿨다운 5분. 키는 `wiki:burst:cooldown:{wiki}:{title}`이고, 값은 앱 `Clock` 기준 until입니다. 키가 없으면 `SET NX PX`로 한 인스턴스만 잡고, 키가 남아 있어도 until이 now보다 작거나 같으면 다시 엽니다. `PX`는 Redis 서버 시계로 키를 지우는 안전망입니다.
 
 같은 제목이 최근 5분 안에 서로 다른 위키 2곳 이상에서 편집되면 접두어는 `[🚨 위키 글로벌 속보]`, 아니면 `[ℹ️ 위키 속보]`입니다. 글로벌 키의 멤버는 위키 코드이고, 제목 문자열이 같아야 묶입니다.
 
@@ -68,7 +68,17 @@ flowchart TD
 
 ### 2.3 Redis 연산
 
-`RedisWindowStateAdapter`는 기록할 때 `ZADD`와 `EXPIRE`(10분)를, 셀 때 `ZREMRANGEBYSCORE`와 `ZCOUNT`를 각각 호출합니다. 이벤트 하나에 문서, 봇, 고유 편집자, 글로벌 키를 다루므로 왕복이 여러 번 생기고, 연산 사이에 원자성은 없습니다.
+이벤트 한 건의 윈도우는 `redis/window_observe.lua` 한 번(`EVALSHA`)입니다.
+
+- KEYS: 문서, 봇, 사용자, 글로벌
+- ARGV: now, from, member, user, wiki, 봇 여부(`1`/`0`), ttl 600000ms
+- 문서 키에 `ZADD`와 `PEXPIRE`를 하고, 봇 편집이면 봇 키에도 같습니다. 이어서 사용자 키와 글로벌 키를 기록합니다.
+- 네 키 모두 `ZREMRANGEBYSCORE key -inf (from`으로 score가 from보다 작은 항목만 지운 뒤, `ZCOUNT key from now`로 양 끝을 포함해 셉니다.
+- 반환은 편집 수, 고유 사용자 수, 봇 편집 수, 활성 위키 수입니다. 봇 키에 기록이 없어도 봇 편집 수는 0입니다.
+
+쿨다운은 `redis/cooldown_acquire.lua` 한 번입니다. KEYS[1]은 `wiki:burst:cooldown:{wiki}:{title}`, ARGV는 now와 ttl(ms)입니다. `SET key until NX PX ttl`이 되면 1을 반환합니다. 키가 이미 있으면 저장된 until이 없거나 now보다 작거나 같을 때만 다시 `SET`하고 1을 반환하며, 아니면 0입니다.
+
+스크립트가 윈도우 키 4개를 한 번에 다루므로 Redis Cluster에서는 그 키들이 같은 슬롯이어야 합니다. 지금은 단일 노드를 전제로 합니다.
 
 ### 2.4 사운드
 
@@ -144,21 +154,27 @@ com.tony.pelton
 ├── core                순수 Java (Spring/Kafka/Redis 의존 없음)
 │   ├── model           WikimediaChangeEvent, BurstTask
 │   ├── port/in         WikimediaStreamUseCase
-│   ├── port/out        WindowStateStorePort, NotificationPort,
-│   │                   BurstTaskPublishPort, ArticleSummaryPort, ArticleSummaryResult
+│   ├── port/out        WindowStateStorePort, WindowObservation, WindowCounts,
+│   │                   CooldownPort, NotificationPort, BurstTaskPublishPort,
+│   │                   ArticleSummaryPort, ArticleSummaryResult
 │   └── service         WikimediaStreamService
 ├── adapter
 │   ├── inbound         WikimediaSseAdapter, WikimediaKafkaConsumer, BurstSummaryKafkaConsumer
 │   │   ├── dto         WikimediaChangeDto
 │   │   └── web         SoundscapeController
 │   └── outbound        RedisWindowStateAdapter(@Primary), InMemoryWindowStateAdapter,
+│                       RedisCooldownAdapter(@Primary), InMemoryCooldownAdapter,
 │                       ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
 │       ├── ai          SpringAiSummaryAdapter
 │       └── sse         SoundscapeSseBroadcaster
 └── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig
+
+src/main/resources/redis
+├── window_observe.lua
+└── cooldown_acquire.lua
 ```
 
-포트 구현은 `CoreConfig`가 묶습니다. 창 저장의 기본 빈은 `@Primary`인 `RedisWindowStateAdapter`이고, 테스트에서는 `InMemoryWindowStateAdapter`가 같은 포트를 대신합니다.
+포트 구현은 `CoreConfig`가 묶습니다. 창 저장의 기본 빈은 `@Primary`인 `RedisWindowStateAdapter`이고, 쿨다운의 기본 빈은 `@Primary`인 `RedisCooldownAdapter`입니다. 테스트에서는 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`가 같은 포트를 대신합니다.
 
 ```text
 GET  /api/stream/events          SoundscapeController

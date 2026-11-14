@@ -1,0 +1,40 @@
+package com.tony.pelton.adapter.inbound.dto;
+
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class WikimediaChangeDtoTest {
+
+	private final JsonMapper json = JsonMapper.builder().build();
+
+	@Test
+	void nullBotBecomesFalse() {
+		WikimediaChangeDto dto = json.readValue("""
+				{"bot": null, "title": "Pelton", "wiki": "enwiki", "type": "edit", "namespace": 0}
+				""", WikimediaChangeDto.class);
+
+		assertFalse(dto.toDomain().bot());
+	}
+
+	@Test
+	void missingBotBecomesFalse() {
+		WikimediaChangeDto dto = json.readValue("""
+				{"title": "Pelton", "wiki": "enwiki", "type": "edit", "namespace": 0, "minor": true}
+				""", WikimediaChangeDto.class);
+
+		assertFalse(dto.toDomain().bot());
+	}
+
+	@Test
+	void trueBotStaysTrue() {
+		WikimediaChangeDto dto = json.readValue("""
+				{"bot": true, "title": "Pelton", "wiki": "enwiki", "type": "edit", "namespace": 0}
+				""", WikimediaChangeDto.class);
+
+		assertTrue(dto.toDomain().bot());
+	}
+
+}

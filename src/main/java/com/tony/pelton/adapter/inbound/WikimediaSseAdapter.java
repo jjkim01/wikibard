@@ -48,7 +48,7 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 				.uri(STREAM_URL)
 				.accept(MediaType.TEXT_EVENT_STREAM)
 				.retrieve()
-				.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<WikimediaChangeDto>>() {
+				.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
 				})
 				.retryWhen(Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
 						.maxBackoff(Duration.ofMinutes(1))
@@ -62,12 +62,13 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 						error -> log.error("Wikimedia SSE 스트림이 종료되었습니다.", error));
 	}
 
-	private void dispatch(ServerSentEvent<WikimediaChangeDto> sse) {
-		WikimediaChangeDto data = sse.data();
-		if (data == null) {
+	private void dispatch(ServerSentEvent<String> sse) {
+		String body = sse.data();
+		if (body == null || body.isBlank()) {
 			return;
 		}
 		try {
+			WikimediaChangeDto data = objectMapper.readValue(body, WikimediaChangeDto.class);
 			WikimediaChangeEvent event = data.toDomain();
 			String key = event.wiki() + ":" + event.title();
 			String value = objectMapper.writeValueAsString(event);
@@ -79,7 +80,7 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 					});
 		}
 		catch (RuntimeException ex) {
-			log.warn("recentchange 이벤트를 건너뜁니다. title={}", data.title(), ex);
+			log.warn("recentchange 이벤트를 건너뜁니다.", ex);
 		}
 	}
 

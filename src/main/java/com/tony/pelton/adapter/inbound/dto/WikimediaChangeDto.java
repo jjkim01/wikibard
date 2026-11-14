@@ -18,7 +18,7 @@ public record WikimediaChangeDto(
 		String comment,
 		Long timestamp,
 		String user,
-		boolean bot,
+		Boolean bot,
 		String wiki,
 		Integer namespace,
 		@JsonProperty("title_url") String titleUrl
@@ -38,7 +38,7 @@ public record WikimediaChangeDto(
 				wiki,
 				title,
 				user,
-				bot,
+				bot != null && bot,
 				resolveTimestamp(),
 				comment,
 				namespace,

@@ -4,8 +4,6 @@ import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
 import com.tony.pelton.config.KafkaConfig;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
@@ -13,8 +11,6 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 public class WikimediaKafkaConsumer {
-
-	private static final Logger log = LoggerFactory.getLogger(WikimediaKafkaConsumer.class);
 
 	private final WikimediaStreamUseCase wikimediaStreamUseCase;
 
@@ -33,17 +29,12 @@ public class WikimediaKafkaConsumer {
 
 	@KafkaListener(topics = KafkaConfig.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")
 	public void consume(String payload) {
-		try {
-			WikimediaChangeEvent event = objectMapper.readValue(payload, WikimediaChangeEvent.class);
-			if (!isArticleChange(event)) {
-				return;
-			}
-			soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user(), event.bot());
-			wikimediaStreamUseCase.process(event);
+		WikimediaChangeEvent event = objectMapper.readValue(payload, WikimediaChangeEvent.class);
+		if (!isArticleChange(event)) {
+			return;
 		}
-		catch (RuntimeException ex) {
-			log.warn("wiki-recentchange 메시지를 건너뜁니다.", ex);
-		}
+		soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user(), event.bot());
+		wikimediaStreamUseCase.process(event);
 	}
 
 	private static boolean isArticleChange(WikimediaChangeEvent event) {

@@ -4,7 +4,8 @@ import java.util.List;
 
 /**
  * 최근 5분 편집 흐름과 누적 본문 변경을 두 줄 속보로 요약하는 아웃바운드 포트.
- * 호출에 실패하거나 요약을 만들지 못하면 빈 문자열을 반환한다.
+ * 요약을 만들 수 없는 정상 상황(설정상 요약 끔, 요약할 재료 없음)에는 빈 문자열을 반환한다.
+ * 모델 호출이 실패하면 {@link SummaryUnavailableException}을 던진다.
  */
 public interface ArticleSummaryPort {
 

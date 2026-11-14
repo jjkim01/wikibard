@@ -1,8 +1,11 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import org.junit.jupiter.api.Test;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
@@ -10,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BurstSummaryKafkaConsumerTest {
@@ -38,7 +42,7 @@ class BurstSummaryKafkaConsumerTest {
 	}
 
 	@Test
-	void fallsBackToStatsWhenTheModelReturnsNothing() throws Exception {
+	void fallsBackToStatsImmediatelyWhenTheModelReturnsNothing() throws Exception {
 		List<String> updates = new ArrayList<>();
 		List<Integer> calls = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
@@ -51,33 +55,67 @@ class BurstSummaryKafkaConsumerTest {
 
 		consumer.consume(json.writeValueAsString(task()));
 
-		assertEquals(2, calls.size());
+		assertEquals(1, calls.size());
 		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1"), updates);
 	}
 
 	@Test
-	void retriesOnceWhenTheFirstAttemptFails() throws Exception {
+	void rethrowsWhenTheSummaryIsUnavailable() throws Exception {
 		List<String> updates = new ArrayList<>();
-		List<Integer> calls = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
 				(wiki, title, editCount, recentComments, cumulativeDiffText) -> {
-					calls.add(1);
-					if (calls.size() == 1) {
-						throw new IllegalStateException("timeout");
-					}
-					return "원인\n전말";
+					throw new SummaryUnavailableException(new IllegalStateException("timeout"));
 				},
 				(wiki, title, summary, elapsedMs) -> updates.add(summary),
 				new ArrayList<>());
+		String payload = json.writeValueAsString(task());
 
-		consumer.consume(json.writeValueAsString(task()));
+		assertThrows(SummaryUnavailableException.class, () -> consumer.consume(payload));
+		assertTrue(updates.isEmpty());
+	}
 
-		assertEquals(2, calls.size());
-		assertEquals(List.of("원인\n전말"), updates);
+	@Test
+	void rethrowsOnMalformedPayload() {
+		BurstSummaryKafkaConsumer consumer = consumer(
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, summary, elapsedMs) -> {
+				},
+				new ArrayList<>());
+
+		assertThrows(JacksonException.class, () -> consumer.consume("not-json"));
+	}
+
+	@Test
+	void rejectsANullPayload() {
+		BurstSummaryKafkaConsumer consumer = consumer(
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, summary, elapsedMs) -> {
+				},
+				new ArrayList<>());
+
+		assertThrows(InvalidKafkaPayloadException.class, () -> consumer.consume("null"));
+	}
+
+	@Test
+	void giveUpReplacesTheCardWithStats() throws Exception {
+		List<String> updates = new ArrayList<>();
+		List<Long> elapsed = new ArrayList<>();
+		BurstSummaryKafkaConsumer consumer = consumer(
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, summary, elapsedMs) -> {
+					updates.add(summary);
+					elapsed.add(elapsedMs);
+				},
+				new ArrayList<>());
+
+		consumer.giveUp(json.writeValueAsString(task()));
+
+		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1"), updates);
+		assertEquals(List.of(0L), elapsed);
 	}
 
 	private BurstSummaryKafkaConsumer consumer(
-			com.tony.pelton.core.port.out.ArticleSummaryPort summaries,
+			ArticleSummaryPort summaries,
 			Update update,
 			List<String> statuses) {
 		NotificationPort notifications = new NotificationPort() {
@@ -99,7 +137,7 @@ class BurstSummaryKafkaConsumerTest {
 	}
 
 	private static BurstTask task() {
-		return new BurstTask("enwiki", "Pelton", 3, "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", System.currentTimeMillis());
+		return new BurstTask("enwiki", "Pelton", 3, "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", 1_700_000_000_000L);
 	}
 
 	@FunctionalInterface

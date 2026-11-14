@@ -2,6 +2,7 @@ package com.tony.pelton.adapter.outbound.ai;
 
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
+import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -105,18 +106,21 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 				return new ArticleSummaryResult("", watch.getTotalTimeMillis());
 			}
 			watch.start("llm_inference");
-			String content = chatClient.prompt(new Prompt(List.of(
-					new SystemMessage(SYSTEM_PROMPT),
-					new UserMessage(userPrompt(wiki, title, editCount, comments, diff)))))
-					.call()
-					.content();
+			String content;
+			try {
+				content = chatClient.prompt(new Prompt(List.of(
+						new SystemMessage(SYSTEM_PROMPT),
+						new UserMessage(userPrompt(wiki, title, editCount, comments, diff)))))
+						.call()
+						.content();
+			}
+			catch (RuntimeException ex) {
+				stop(watch);
+				log.warn("속보 요약을 만들지 못했습니다. wiki={} title={}", wiki, title, ex);
+				throw new SummaryUnavailableException(ex);
+			}
 			watch.stop();
 			return new ArticleSummaryResult(twoLines(content), watch.getTotalTimeMillis());
-		}
-		catch (RuntimeException ex) {
-			stop(watch);
-			log.warn("속보 요약을 만들지 못했습니다. wiki={} title={}", wiki, title, ex);
-			return new ArticleSummaryResult("", watch.getTotalTimeMillis());
 		}
 		finally {
 			logPerf(traceId, wiki, title, watch);

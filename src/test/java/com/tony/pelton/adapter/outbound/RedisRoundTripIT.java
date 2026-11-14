@@ -14,11 +14,18 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.redis.test.autoconfigure.DataRedisTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Properties;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DataRedisTest
 @Import(TestcontainersConfiguration.class)
@@ -32,11 +39,15 @@ class RedisRoundTripIT {
 
 	private CountingStringRedisTemplate redis;
 
+	private StringRedisTemplate stats;
+
 	private WikimediaStreamService service;
 
 	@BeforeEach
 	void setUp() {
 		redis = new CountingStringRedisTemplate(connectionFactory);
+		stats = new StringRedisTemplate(connectionFactory);
+		stats.afterPropertiesSet();
 		service = new WikimediaStreamService(
 				new RedisWindowStateAdapter(redis),
 				new RedisCooldownAdapter(redis),
@@ -46,6 +57,7 @@ class RedisRoundTripIT {
 				},
 				new MutableClock(Instant.parse("2026-11-14T00:00:00Z")));
 		service.process(edit("warmup-" + UUID.randomUUID(), "ann", false, "warmup"));
+		new RedisCooldownAdapter(redis).tryAcquire("wiki:burst:cooldown:warmup:" + UUID.randomUUID(), 0L, 300_000L);
 		redis.reset();
 	}
 
@@ -77,11 +89,25 @@ class RedisRoundTripIT {
 	}
 
 	private void assertRoundTrips(String scenario, int expected, WikimediaChangeEvent event) {
+		stats.execute((RedisCallback<Object>) connection -> {
+			connection.execute("CONFIG", "RESETSTAT".getBytes(StandardCharsets.UTF_8));
+			return null;
+		});
 		redis.reset();
 		service.process(event);
 		int count = redis.count();
 		log.info("[REDIS-ROUNDTRIP] scenario={} count={}", scenario, count);
 		assertEquals(expected, count);
+		assertEvalShaOnly(expected);
+	}
+
+	private void assertEvalShaOnly(int expectedCalls) {
+		Properties commandStats = stats.execute((RedisCallback<Properties>) connection -> connection.serverCommands().info("commandstats"));
+		assertNotNull(commandStats);
+		assertNull(commandStats.getProperty("cmdstat_eval"), commandStats.toString());
+		String evalsha = commandStats.getProperty("cmdstat_evalsha");
+		assertNotNull(evalsha, commandStats.toString());
+		assertTrue(evalsha.startsWith("calls=" + expectedCalls + ","), evalsha);
 	}
 
 	private static String title() {

@@ -6,9 +6,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.redis.test.autoconfigure.DataRedisTest;
 import org.springframework.context.annotation.Import;
+import io.lettuce.core.codec.ByteArrayCodec;
+import io.lettuce.core.output.IntegerOutput;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.lettuce.LettuceConnection;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -20,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -50,42 +57,55 @@ class RedisCooldownAdapterIT {
 	}
 
 	@Test
-	void onlyOneOfTwoInstancesAcquires() throws Exception {
+	void onlyOneOfTwoClientsAcquires() throws Exception {
 		String key = key();
-		StringRedisTemplate firstTemplate = new StringRedisTemplate(connectionFactory);
-		firstTemplate.afterPropertiesSet();
-		StringRedisTemplate secondTemplate = new StringRedisTemplate(connectionFactory);
-		secondTemplate.afterPropertiesSet();
-		RedisCooldownAdapter first = new RedisCooldownAdapter(firstTemplate);
-		RedisCooldownAdapter second = new RedisCooldownAdapter(secondTemplate);
-		int threads = 16;
-		ExecutorService pool = Executors.newFixedThreadPool(threads);
-		CountDownLatch start = new CountDownLatch(1);
-		CountDownLatch done = new CountDownLatch(threads);
-		AtomicInteger wins = new AtomicInteger();
-		AtomicReference<Throwable> failure = new AtomicReference<>();
-		for (int i = 0; i < threads; i++) {
-			RedisCooldownAdapter current = i < 8 ? first : second;
-			pool.submit(() -> {
-				try {
-					start.await();
-					if (current.tryAcquire(key, T0, 300_000L)) {
-						wins.incrementAndGet();
+		LettuceConnectionFactory firstFactory = standaloneFactory();
+		LettuceConnectionFactory secondFactory = null;
+		ExecutorService pool = Executors.newFixedThreadPool(16);
+		try {
+			secondFactory = standaloneFactory();
+			StringRedisTemplate firstTemplate = new StringRedisTemplate(firstFactory);
+			firstTemplate.afterPropertiesSet();
+			StringRedisTemplate secondTemplate = new StringRedisTemplate(secondFactory);
+			secondTemplate.afterPropertiesSet();
+			assertNotEquals(clientId(firstTemplate), clientId(secondTemplate));
+
+			RedisCooldownAdapter first = new RedisCooldownAdapter(firstTemplate);
+			RedisCooldownAdapter second = new RedisCooldownAdapter(secondTemplate);
+			int threads = 16;
+			CountDownLatch start = new CountDownLatch(1);
+			CountDownLatch done = new CountDownLatch(threads);
+			AtomicInteger wins = new AtomicInteger();
+			AtomicReference<Throwable> failure = new AtomicReference<>();
+			for (int i = 0; i < threads; i++) {
+				RedisCooldownAdapter current = i < 8 ? first : second;
+				pool.submit(() -> {
+					try {
+						start.await();
+						if (current.tryAcquire(key, T0, 300_000L)) {
+							wins.incrementAndGet();
+						}
 					}
-				}
-				catch (Throwable ex) {
-					failure.set(ex);
-				}
-				finally {
-					done.countDown();
-				}
-			});
+					catch (Throwable ex) {
+						failure.set(ex);
+					}
+					finally {
+						done.countDown();
+					}
+				});
+			}
+			start.countDown();
+			assertTrue(done.await(30, TimeUnit.SECONDS));
+			assertNull(failure.get());
+			assertEquals(1, wins.get());
 		}
-		start.countDown();
-		assertTrue(done.await(30, TimeUnit.SECONDS));
-		pool.shutdown();
-		assertNull(failure.get());
-		assertEquals(1, wins.get());
+		finally {
+			pool.shutdown();
+			if (secondFactory != null) {
+				secondFactory.destroy();
+			}
+			firstFactory.destroy();
+		}
 	}
 
 	@Test
@@ -111,6 +131,27 @@ class RedisCooldownAdapterIT {
 
 		assertNotNull(ttl);
 		assertTrue(ttl > 0L && ttl <= 300_000L, "ttl=" + ttl);
+	}
+
+	private LettuceConnectionFactory standaloneFactory() {
+		LettuceConnectionFactory source = (LettuceConnectionFactory) connectionFactory;
+		LettuceConnectionFactory factory = new LettuceConnectionFactory(source.getHostName(), source.getPort());
+		factory.setShareNativeConnection(false);
+		factory.afterPropertiesSet();
+		factory.start();
+		return factory;
+	}
+
+	private static long clientId(StringRedisTemplate template) {
+		Object raw = template.execute((RedisCallback<Object>) connection -> ((LettuceConnection) connection)
+			.execute("CLIENT", new IntegerOutput<>(ByteArrayCodec.INSTANCE), "ID".getBytes(StandardCharsets.UTF_8)), true);
+		if (raw instanceof Number number) {
+			return number.longValue();
+		}
+		if (raw instanceof byte[] bytes) {
+			return Long.parseLong(new String(bytes, StandardCharsets.UTF_8));
+		}
+		throw new IllegalStateException("CLIENT ID type: " + (raw == null ? "null" : raw.getClass().getName()));
 	}
 
 	private static String key() {

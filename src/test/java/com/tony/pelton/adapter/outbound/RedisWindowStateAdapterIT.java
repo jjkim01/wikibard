@@ -136,6 +136,27 @@ class RedisWindowStateAdapterIT {
 	}
 
 	@Test
+	void observeMergesNullUsersIntoOneEditor() {
+		InMemoryWindowStateAdapter memory = new InMemoryWindowStateAdapter();
+		String article = key();
+		long from = T0 - 300_000L;
+		String[] members = {"m-1", "m-2", "m-3"};
+		String[] users = {null, null, "ann"};
+		WindowCounts latest = null;
+		for (int i = 0; i < members.length; i++) {
+			WindowObservation observation = observation(article, T0 + i, from, members[i], users[i], "enwiki", false);
+			WindowCounts inMemory = memory.observe(observation);
+			WindowCounts inRedis = adapter.observe(observation);
+			assertEquals(inMemory, inRedis);
+			latest = inRedis;
+		}
+
+		assertNotNull(latest);
+		assertEquals(3L, latest.edits());
+		assertEquals(2L, latest.uniqueUsers());
+	}
+
+	@Test
 	void observeIsAtomicUnderConcurrency() throws Exception {
 		String article = key();
 		long now = T0;

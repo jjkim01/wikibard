@@ -16,6 +16,8 @@ import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 import org.springframework.util.backoff.BackOff;
 import tools.jackson.core.JacksonException;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 @Configuration
 public class KafkaErrorHandlingConfig {
 
@@ -42,12 +44,15 @@ public class KafkaErrorHandlingConfig {
 	@Bean
 	CommonErrorHandler kafkaErrorHandler(
 			KafkaTemplate<String, String> kafkaTemplate,
-			BurstSummaryKafkaConsumer burstSummaryKafkaConsumer) {
+			BurstSummaryKafkaConsumer burstSummaryKafkaConsumer,
+			MeterRegistry meterRegistry) {
+		PeltonMeters.register(meterRegistry);
 		DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(
 				kafkaTemplate,
 				(record, ex) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
 		ConsumerRecordRecoverer recoverer = (record, ex) -> {
 			deadLetter.accept(record, ex);
+			PeltonMeters.dlt(meterRegistry, record.topic());
 			if (KafkaConfig.BURST_SUMMARY_TOPIC.equals(record.topic()) && record.value() instanceof String payload) {
 				burstSummaryKafkaConsumer.giveUp(payload);
 			}
@@ -56,6 +61,7 @@ public class KafkaErrorHandlingConfig {
 		handler.setBackOffFunction((record, ex) -> backOffFor(record.topic()));
 		handler.addNotRetryableExceptions(JacksonException.class, InvalidKafkaPayloadException.class);
 		handler.setRetryListeners((record, ex, attempt) -> {
+			PeltonMeters.deliveryFailure(meterRegistry, record.topic());
 			Throwable cause = ex == null ? null : (ex.getCause() == null ? ex : ex.getCause());
 			log.warn("[KAFKA-RETRY] topic={} partition={} offset={} attempt={} cause={}",
 					record.topic(), record.partition(), record.offset(), attempt,

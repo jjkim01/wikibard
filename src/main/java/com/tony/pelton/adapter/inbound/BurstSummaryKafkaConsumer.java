@@ -1,6 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.config.KafkaConfig;
+import com.tony.pelton.config.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
@@ -13,6 +14,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.util.List;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * 속보 요약 작업을 파티션 하나에서 한 건씩 꺼내 카드를 갱신한다.
@@ -30,15 +33,20 @@ public class BurstSummaryKafkaConsumer {
 
 	private final Clock clock;
 
+	private final MeterRegistry meterRegistry;
+
 	public BurstSummaryKafkaConsumer(
 			ObjectMapper objectMapper,
 			ArticleSummaryPort articleSummaryPort,
 			NotificationPort notificationPort,
-			Clock clock) {
+			Clock clock,
+			MeterRegistry meterRegistry) {
 		this.objectMapper = objectMapper;
 		this.articleSummaryPort = articleSummaryPort;
 		this.notificationPort = notificationPort;
 		this.clock = clock;
+		this.meterRegistry = meterRegistry;
+		PeltonMeters.register(meterRegistry);
 	}
 
 	@KafkaListener(topics = KafkaConfig.BURST_SUMMARY_TOPIC, groupId = "pelton-burst-summary-group", concurrency = "1")
@@ -49,14 +57,18 @@ public class BurstSummaryKafkaConsumer {
 		}
 		long waitMs = clock.millis() - task.triggeredAt();
 		log.info("[BURST-TASK-QUEUE] wait={}ms title={}", waitMs, task.title());
+		PeltonMeters.recordQueueWait(meterRegistry, waitMs);
 		notificationPort.updateStatus(task.wiki(), task.title(), "PROCESSING");
 		ArticleSummaryResult result = articleSummaryPort.summarizeMeasured(
 				task.wiki(), task.title(), task.editCount(), List.of(), "");
 		if (result == null || result.text() == null || result.text().isBlank()) {
+			PeltonMeters.outcome(meterRegistry, PeltonMeters.STATS_EMPTY);
 			long elapsed = result == null ? 0L : result.totalElapsedMs();
 			notificationPort.updateSummary(task.wiki(), task.title(), task.stats(), elapsed);
 			return;
 		}
+		PeltonMeters.outcome(meterRegistry, PeltonMeters.AI);
+		PeltonMeters.recordSummaryDuration(meterRegistry, result.totalElapsedMs());
 		notificationPort.updateSummary(task.wiki(), task.title(), result.text().strip(), result.totalElapsedMs());
 	}
 
@@ -73,6 +85,7 @@ public class BurstSummaryKafkaConsumer {
 			log.warn("속보 요약 작업을 읽지 못했습니다.");
 			return;
 		}
+		PeltonMeters.outcome(meterRegistry, PeltonMeters.STATS_EXHAUSTED);
 		notificationPort.updateSummary(task.wiki(), task.title(), task.stats(), 0L);
 	}
 

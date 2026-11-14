@@ -1,6 +1,7 @@
 package com.tony.pelton.adapter.outbound;
 
 import com.tony.pelton.config.KafkaConfig;
+import com.tony.pelton.config.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
@@ -9,6 +10,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /**
  * 속보 요약 작업을 단일 파티션 토픽으로 넘긴다.
@@ -24,13 +27,18 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 
 	private final NotificationPort notificationPort;
 
+	private final MeterRegistry meterRegistry;
+
 	public KafkaBurstTaskPublishAdapter(
 			KafkaTemplate<String, String> kafkaTemplate,
 			ObjectMapper objectMapper,
-			NotificationPort notificationPort) {
+			NotificationPort notificationPort,
+			MeterRegistry meterRegistry) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.notificationPort = notificationPort;
+		this.meterRegistry = meterRegistry;
+		PeltonMeters.register(meterRegistry);
 	}
 
 	@Override
@@ -51,6 +59,7 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 
 	private void fail(BurstTask task, Throwable ex) {
 		log.warn("속보 요약 작업을 발행하지 못했습니다. title={}", task.title(), ex);
+		PeltonMeters.outcome(meterRegistry, PeltonMeters.STATS_PUBLISH_FAILED);
 		notificationPort.updateStatus(task.wiki(), task.title(), "FAILED");
 		notificationPort.updateSummary(task.wiki(), task.title(), task.stats(), 0L);
 	}

@@ -1,9 +1,13 @@
 package com.tony.pelton.adapter.inbound;
 
+import com.tony.pelton.config.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -11,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -19,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BurstSummaryKafkaConsumerTest {
 
 	private final JsonMapper json = JsonMapper.builder().build();
+
+	private SimpleMeterRegistry registry;
 
 	@Test
 	void updatesTheCardWhenTheModelReturnsTwoLines() throws Exception {
@@ -39,6 +46,7 @@ class BurstSummaryKafkaConsumerTest {
 		assertEquals(List.of("원인\n전말"), updates);
 		assertEquals(1, elapsed.size());
 		assertTrue(elapsed.get(0) >= 0L);
+		assertEquals(1d, outcome(PeltonMeters.AI));
 	}
 
 	@Test
@@ -57,6 +65,7 @@ class BurstSummaryKafkaConsumerTest {
 
 		assertEquals(1, calls.size());
 		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1"), updates);
+		assertEquals(1d, outcome(PeltonMeters.STATS_EMPTY));
 	}
 
 	@Test
@@ -72,6 +81,7 @@ class BurstSummaryKafkaConsumerTest {
 
 		assertThrows(SummaryUnavailableException.class, () -> consumer.consume(payload));
 		assertTrue(updates.isEmpty());
+		assertEquals(0d, outcomeSum());
 	}
 
 	@Test
@@ -83,6 +93,8 @@ class BurstSummaryKafkaConsumerTest {
 				new ArrayList<>());
 
 		assertThrows(JacksonException.class, () -> consumer.consume("not-json"));
+		consumer.giveUp("not-json");
+		assertEquals(0d, outcomeSum());
 	}
 
 	@Test
@@ -112,6 +124,24 @@ class BurstSummaryKafkaConsumerTest {
 
 		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1"), updates);
 		assertEquals(List.of(0L), elapsed);
+		assertEquals(1d, outcome(PeltonMeters.STATS_EXHAUSTED));
+	}
+
+	@Test
+	void recordsDurationAndQueueWaitWhenTheSummarySucceeds() throws Exception {
+		List<Long> elapsed = new ArrayList<>();
+		BurstSummaryKafkaConsumer consumer = consumer(
+				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, summary, elapsedMs) -> elapsed.add(elapsedMs),
+				new ArrayList<>());
+
+		consumer.consume(json.writeValueAsString(task()));
+
+		Timer duration = registry.timer(PeltonMeters.SUMMARY_DURATION);
+		Timer wait = registry.timer(PeltonMeters.SUMMARY_QUEUE_WAIT);
+		assertEquals(1L, duration.count());
+		assertEquals(elapsed.get(0).doubleValue(), duration.totalTime(TimeUnit.MILLISECONDS), 0.0);
+		assertEquals(1L, wait.count());
 	}
 
 	private BurstSummaryKafkaConsumer consumer(
@@ -133,7 +163,20 @@ class BurstSummaryKafkaConsumerTest {
 				statuses.add(status);
 			}
 		};
-		return new BurstSummaryKafkaConsumer(json, summaries, notifications, Clock.systemUTC());
+		registry = new SimpleMeterRegistry();
+		return new BurstSummaryKafkaConsumer(json, summaries, notifications, Clock.systemUTC(), registry);
+	}
+
+	private double outcome(String result) {
+		Counter counter = registry.find(PeltonMeters.SUMMARY_OUTCOME).tag(PeltonMeters.TAG_RESULT, result).counter();
+		return counter == null ? 0d : counter.count();
+	}
+
+	private double outcomeSum() {
+		return outcome(PeltonMeters.AI)
+				+ outcome(PeltonMeters.STATS_EMPTY)
+				+ outcome(PeltonMeters.STATS_EXHAUSTED)
+				+ outcome(PeltonMeters.STATS_PUBLISH_FAILED);
 	}
 
 	private static BurstTask task() {

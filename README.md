@@ -1,75 +1,273 @@
 # Pelton
 
-전 세계 위키백과 편집 스트림을 소리로 듣고, 편집이 몰리는 문서를 속보로 잡아 두 줄로 요약하는 로컬 관제 시스템입니다.
+전 세계 위키백과 편집 스트림에서 편집이 몰리는 문서를 실시간으로 잡아, 소리와 두 줄 요약으로 알려 주는 Kafka·Redis·Spring AI 스트리밍 시스템입니다.
 
-Wikimedia EventStreams의 `recentchange`를 Kafka로 완충한 뒤, Redis ZSET 5분 창으로 속보를 판정합니다. 통계 카드는 SSE로 바로 보내고, 요약은 단일 파티션 Kafka 큐에서 한 건씩 처리합니다. 요약은 MediaWiki 리비전 목록과 누적 compare(최대 2회)를 모아 Groq OpenAI 호환 API(기본 모델 `openai/gpt-oss-120b`)로 만듭니다.
+[아키텍처 상세](docs/architecture.md) · [설계 결정](#설계-결정과-트레이드오프) · [트러블슈팅](#트러블슈팅) · [측정](#측정) · [테스트](#테스트)
 
-실행 화면 캡처와 속보 카드 GIF는 이 저장소에 없습니다. 로컬에서 `http://localhost:8080`을 열면 편집 피드와 속보 카드를 볼 수 있습니다.
+<details>
+<summary>목차</summary>
+
+- [이 프로젝트로 보여주려는 것](#이-프로젝트로-보여주려는-것)
+- [동작 흐름](#동작-흐름)
+- [빠른 시작](#빠른-시작)
+- [아키텍처](#아키텍처)
+- [속보 판정 규칙](#속보-판정-규칙)
+- [설계 결정과 트레이드오프](#설계-결정과-트레이드오프)
+- [트러블슈팅](#트러블슈팅)
+- [측정](#측정)
+- [테스트](#테스트)
+- [한계와 다음 단계](#한계와-다음-단계)
+- [참고](#참고)
+- [크레딧과 라이선스](#크레딧과-라이선스)
+
+</details>
+
+## 이 프로젝트로 보여주려는 것
+
+- **포트·어댑터로 나눈 Spring 애플리케이션**: 속보 판정 코어는 Spring, Kafka, Redis에 의존하지 않는 순수 Java로 두고, 빈 조립은 `CoreConfig` 한 곳에서만 합니다. 판정 규칙은 Spring 없이 단위 테스트합니다.
+- **Kafka와 Redis를 실제 외부 스트림에 적용**: Wikimedia 편집 이벤트를 `wiki:title` 키로 파티셔닝하고, 단일 파티션 큐로 LLM 호출을 한 건씩 처리하고, Redis ZSET으로 5분 슬라이딩 윈도우를 구현했습니다.
+- **측정으로 원인을 좁히는 개발**: 구간별 지연을 로그로 나눠 재서 60초 타임아웃의 원인을 LLM 추론 구간으로 좁혔습니다. 공급자를 바꾼 뒤 다시 재서, 이제는 위키 API 호출이 LLM과 비슷한 비중이라는 것을 확인했습니다.
+
+| 지표 | 값 | 조건 |
+| :--- | :--- | :--- |
+| 요약 1회 합계 | 중앙값 2.44s (1.81–3.18s) | 2026-11-14, 로컬 macOS, Groq `openai/gpt-oss-120b`, n=6 |
+| LLM 구간 | 31.7–60.0s → 중앙값 1.36s | NVIDIA NIM(2026-11-12, n=6) → Groq(2026-11-14, n=6) |
+| 요약 큐 대기 | 중앙값 10.5ms (7–49ms) | 2026-11-14, 로컬 macOS, n=6 |
+
+모든 수치는 로컬 실행 로그에서 뽑았습니다. 로그 파일은 저장소에 넣지 않았습니다(`logs/`는 gitignore).
+
+## 동작 흐름
+
+1. Wikimedia EventStreams의 `recentchange`를 WebClient SSE로 받아 Kafka `wiki-recentchange`(파티션 3)에 넣습니다.
+2. 컨슈머가 본문 편집만 걸러 브라우저로 바로 보냅니다. 브라우저는 봇 편집과 사람 편집에 다른 소리를 냅니다.
+3. 판정 코어가 Redis 5분 창으로 속보를 판정하고, 통계 카드를 SSE로 즉시 보냅니다.
+4. 요약 작업은 Kafka `wiki-burst-summary`(파티션 1)에 넣습니다. 단일 컨슈머가 MediaWiki API(최대 2회)로 변경 내용을 모으고, Spring AI로 두 줄 요약을 만들어 카드를 갱신합니다.
+
+서버가 남기는 로그와 카드 문구의 형식은 다음과 같습니다(코드 기준, 값은 실행마다 다릅니다).
+
+```text
+[BURST-TASK-QUEUE] wait={큐 대기 ms}ms title={문서 제목}
+[BURST-PERF] total={합계 ms}ms [revisions={리비전 조회 ms}, diff={누적 diff ms}, llm={LLM ms}]
+[ℹ️ 위키 속보] 문서={제목}, 위키={위키 코드}, 최근 5분 편집={n}회 (사람 {n}회, 봇 {n}회, 고유 편집자 {n}명, 참여 언어 {n}개), 마지막 편집자={사용자}, 링크={URL}
+```
+
+## 빠른 시작
+
+필요한 것: JDK 21, Docker. LLM 키는 선택입니다.
+
+```bash
+# 1) Redis와 Kafka를 띄웁니다 (docker-compose.yml: redis:7-alpine 6379, apache/kafka:3.8.0 9092)
+docker compose up -d
+
+# 2) LLM 키(선택). 키가 없으면 AI 요약 없이 통계 문구로 동작합니다. 키 값은 커밋하지 않습니다.
+export GROQ_API_KEY=...
+
+# 3) 애플리케이션을 실행합니다
+./gradlew bootRun
+
+# 4) 브라우저에서 http://localhost:8080 을 엽니다. 소리는 화면을 한 번 클릭한 뒤에 재생됩니다.
+```
+
+- 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
+- 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관).
 
 ## 아키텍처
 
 ```mermaid
-flowchart TD
-    WM[Wikimedia EventStreams<br/>recentchange SSE] -->|WebClient SSE| SSEIN[WikimediaSseAdapter]
-    SSEIN -->|key = wiki:title| T1[(Kafka<br/>wiki-recentchange<br/>P=3)]
-    T1 --> KC[WikimediaKafkaConsumer<br/>본문 ns=0, edit/new 필터]
-    KC -->|edit 이벤트| BC[SoundscapeSseBroadcaster]
-    KC --> CORE[WikimediaStreamService<br/>순수 Java 코어]
-    CORE <-->|WindowStateStorePort| REDIS[(Redis ZSET<br/>RedisWindowStateAdapter)]
-    CORE -->|NotificationPort.send| NOTI[ConsoleNotificationAdapter]
-    NOTI -->|burst 이벤트| BC
-    CORE -->|BurstTaskPublishPort| PUB[KafkaBurstTaskPublishAdapter]
-    PUB -->|key = wiki:title| T2[(Kafka<br/>wiki-burst-summary<br/>P=1)]
-    T2 --> BSC[BurstSummaryKafkaConsumer<br/>concurrency=1, 실패 시 1회 재시도 후 통계 폴백]
-    BSC -->|ArticleSummaryPort| AI[SpringAiSummaryAdapter]
-    AI -->|revisions + compare| MW[MediaWiki API]
-    AI -->|ChatClient| LLM[Groq OpenAI 호환 API]
-    BSC -->|summary_status / summary| NOTI
-    BC -->|GET /api/stream/events| UI[static/index.html<br/>Howler + 로컬 샘플 4단계]
-    UI -->|POST /api/stream/burst/retry| CTRL[SoundscapeController]
-    CTRL -->|BurstTaskPublishPort| PUB
+flowchart LR
+  subgraph Ingest[수집]
+    WM[Wikimedia EventStreams SSE] --> SSE[WikimediaSseAdapter]
+    SSE -->|key=wiki:title| T1[(Kafka wiki-recentchange P=3)]
+  end
+  subgraph Detect[판정 - 순수 Java 코어]
+    T1 --> KC[WikimediaKafkaConsumer 필터]
+    KC --> CORE[WikimediaStreamService]
+    CORE <--> R[(Redis ZSET 5분 창)]
+  end
+  subgraph Summarize[요약]
+    CORE -->|BurstTask| T2[(Kafka wiki-burst-summary P=1)]
+    T2 --> BSC[BurstSummaryKafkaConsumer concurrency=1]
+    BSC --> MW[MediaWiki API 최대 2회]
+    BSC --> LLM[Spring AI ChatClient → Groq]
+  end
+  subgraph Deliver[전달]
+    KC -->|edit| BR[SseEmitter]
+    CORE -->|burst 통계 카드| BR
+    BSC -->|summary| BR
+    BR --> UI[브라우저 소리 + 카드]
+  end
 ```
 
-```text
-com.tony.pelton
-├── core                  # 순수 Java (Spring/Kafka/Redis 의존 없음)
-│   ├── model             # WikimediaChangeEvent, BurstTask
-│   ├── port/in           # WikimediaStreamUseCase
-│   ├── port/out          # WindowStateStorePort, NotificationPort, BurstTaskPublishPort, ArticleSummaryPort
-│   └── service           # WikimediaStreamService (속보 판정)
-├── adapter
-│   ├── inbound           # WikimediaSseAdapter, WikimediaKafkaConsumer, BurstSummaryKafkaConsumer, dto/
-│   │   └── web           # SoundscapeController
-│   └── outbound          # RedisWindowStateAdapter(@Primary), InMemoryWindowStateAdapter, ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
-│       ├── ai            # SpringAiSummaryAdapter
-│       └── sse           # SoundscapeSseBroadcaster
-└── config                # CoreConfig, KafkaConfig
-```
+어댑터별 연결, 재시도 경로, 패키지 구조는 [docs/architecture.md](docs/architecture.md)에 정리했습니다.
 
 ## 속보 판정 규칙
 
-`WikimediaStreamService`가 이벤트 하나를 받을 때마다 아래를 차례로 확인합니다. 창의 시각은 이벤트에 적힌 편집 시각이 아니라, 컨슈머가 처리한 시각(`System.currentTimeMillis()`)입니다.
+`WikimediaStreamService`는 이벤트 하나를 받을 때마다 아래를 차례로 확인합니다. 창의 시각은 이벤트의 편집 시각이 아니라 컨슈머가 처리한 시각(`System.currentTimeMillis()`)입니다.
 
 1. 같은 위키, 같은 문서의 최근 5분 편집이 3회 이상
-2. 그 문서의 최근 5분 고유 편집자가 2명 이상 (**봇 계정도 편집자 수에 포함**)
+2. 그 문서의 최근 5분 고유 편집자가 2명 이상 (봇 계정도 편집자 수에 포함)
 3. 사람 편집이 1회 이상 (전체 편집 수 − 봇 편집 수 ≥ 1)
 4. 같은 문서는 알림 후 5분 동안 다시 알리지 않음 (쿨다운, 프로세스 메모리)
 5. 같은 제목이 최근 5분 안에 서로 다른 위키 2곳 이상에서 편집되었으면 글로벌 속보, 아니면 단일 언어 속보
 
-코어에 들어오기 전 `WikimediaKafkaConsumer`가 본문(namespace 0)의 `edit`/`new`만 남기고, 식별자가 `wiki`로 끝나지 않는 경우와 `wikidatawiki`, `commonswiki`를 버립니다.
+코어에 들어오기 전에 `WikimediaKafkaConsumer`가 본문(namespace 0)의 `edit`/`new`만 남깁니다. 식별자가 `wiki`로 끝나지 않는 위키와 `wikidatawiki`, `commonswiki`는 버립니다.
 
-## 4단계 사운드
+## 설계 결정과 트레이드오프
 
-브라우저(`index.html`)가 SSE 이벤트 종류에 따라 Hatnote 계열 샘플을 재생합니다.
+### 1. LLM 호출을 단일 파티션 Kafka 큐로
 
-| 단계 | 이벤트 | 실제 음원 |
-| :--- | :--- | :--- |
-| Level 0 | 봇 편집 (`bot == true`) | `sounds/clav` 저음량 샘플 (140ms 간격 제한) |
-| Level 1 | 사람 일반 편집 | `sounds/celesta`, 문서 제목으로 음을 고름 |
-| Level 2 | 단일 언어 속보 (`local`) | `sounds/swells/swell1.mp3` |
-| Level 3 | 글로벌 속보 (`global`) | `swell2.mp3` 또는 `swell3.mp3` 중 무작위 |
+- **선택**: 속보 카드는 판정 즉시 보내고, 요약 작업만 `wiki-burst-summary`(파티션 1)에 넣어 `concurrency = 1` 컨슈머가 한 건씩 처리합니다. 2026-11-12에 `ThreadPoolTaskExecutor` 병렬 워커에서 이 구조로 바꿨습니다. 경위는 [트러블슈팅 1](#1-llm-60초-타임아웃-병렬-워커와-단일-큐-그리고-공급자-교체)에 적었습니다.
+- **얻은 것**: 같은 컨슈머 그룹 안에서는 LLM 호출이 순서대로 하나씩만 일어납니다. 작업이 JVM 메모리가 아니라 브로커에 쌓이므로, 재시작해도 커밋되지 않은 작업은 다시 받을 수 있습니다(설계상 기대이며, 재시작 상황은 따로 검증하지 않았습니다).
+- **대가**: 처리량은 LLM 한 건의 지연에 묶입니다. 실패하면 컨슈머 스레드 안에서 1초 쉬고 한 번 더 시도하므로, 그동안 뒤 작업이 기다립니다. 리스너가 예외를 삼키고 반환하므로 실패한 메시지도 오프셋이 커밋됩니다. `auto-offset-reset=latest`, 발행 실패는 수동 재시도, 토픽 복제 1이라 메시지 유실이 없다고 보장하지는 않습니다.
+- **다음 단계**: `DefaultErrorHandler`와 `DeadLetterPublishingRecoverer`로 실패 메시지를 DLT에 보존하고, 재시도가 컨슈머 스레드를 막지 않게 바꿉니다.
 
-## 기술 스택
+### 2. 슬라이딩 윈도우를 Redis ZSET으로
+
+- **선택**: 문서별 키에 score=처리 시각(ms), member=이벤트 ID로 `ZADD`하고, 조회할 때 5분보다 오래된 항목을 지운 뒤 `ZCOUNT`로 셉니다. 키 TTL은 10분입니다. 고유 편집자, 봇 편집, 글로벌 판정도 같은 방식으로 별도 키를 씁니다.
+- **얻은 것**: 고정 구간과 달리 경계에서 끊기지 않는 5분 창을 얻습니다. 앱을 재시작해도 윈도우 상태는 Redis에 남습니다.
+- **대가**: `ZADD`, `EXPIRE`, `ZREMRANGEBYSCORE`, `ZCOUNT`를 따로 호출하므로 원자적이지 않고, 이벤트 하나에 왕복이 여러 번 생깁니다. 쿨다운은 Redis가 아니라 코어의 `ConcurrentHashMap`이라 재시작하면 사라지고, 인스턴스끼리 공유되지 않습니다. 처리 시각 기준이라 Kafka lag가 한꺼번에 풀리면 흩어진 편집이 5분 안에 몰린 것처럼 보일 수 있습니다.
+- **다음 단계**: 기록·정리·카운트를 Lua 스크립트 한 번으로 묶고, 쿨다운을 Redis `SET NX PX`로 옮깁니다.
+
+### 3. 헥사고날 코어
+
+- **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
+- **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다.
+- **대가**: 코어가 `System.currentTimeMillis()`를 직접 불러서, 5분 만료와 쿨다운 만료를 테스트로 재현하기 어렵습니다.
+- **다음 단계**: 코어에 `java.time.Clock`을 주입해 시간 경계 테스트를 추가합니다.
+
+### 4. 브라우저 전송은 SSE
+
+- **선택**: 서버에서 브라우저로 가는 단방향 푸시라 `SseEmitter`와 `EventSource`를 씁니다. 브라우저에서 서버로 가는 요청은 재시도 버튼 하나라 `POST /api/stream/burst/retry`로 충분합니다.
+- **얻은 것**: WebSocket 없이 단순하게 구현합니다. 서버는 `summary_status`로 `PROCESSING`/`FAILED`만 보내고, `(AI 대기 중)`·`(AI 요약)`·`(통계 요약)` 표시는 브라우저가 정합니다. 종료할 때 `@PreDestroy`에서 모든 Emitter를 `complete()`합니다.
+- **대가**: `Last-Event-ID`를 쓰지 않아, 재연결 사이에 놓친 이벤트는 다시 받지 않습니다.
+
+### 5. 누적 diff는 리비전 조회 + compare 한 번
+
+- **선택**: 편집 횟수만큼 diff를 부르지 않습니다. `action=query&prop=revisions`로 최근 리비전을 최대 50개 받은 뒤, 가장 오래된 리비전의 `parentid`부터 최신 `revid`까지 `action=compare`를 한 번 부릅니다. 둘이 같으면 compare를 생략하므로 MediaWiki 호출은 최대 2회입니다.
+- **얻은 것**: 편집이 많아도 호출 수가 늘지 않습니다.
+- **대가**: 추가된 줄만 평문으로 바꿔 500자로 자르므로 삭제된 내용은 요약에 들어가지 않습니다. 가져온 리비전이 꼭 최근 5분 편집과 같지는 않습니다.
+
+## 트러블슈팅
+
+### 1. LLM 60초 타임아웃: 병렬 워커와 단일 큐, 그리고 공급자 교체
+
+모든 시각은 2026-11-12 KST, 공급자는 NVIDIA NIM입니다. 실제로 확인한 것과 추정을 나눠 적었습니다.
+
+**증상 (로그로 확인)**
+
+- 오전 10:30~11:00에 요약을 `ThreadPoolTaskExecutor`(core=4, max=8) 병렬 워커로 처리하도록 바꿨습니다(`6876f66`, `2422095`).
+- 11:44 로그 6건(모델 `z-ai/glm-5.3-flash`)에서 스레드 풀 대기는 1–2ms, 위키 API는 0.69–1.43s였습니다. LLM 추론은 31.7s, 32.1s, 42.1s, 56.4s였고, 나머지 2건은 60.0s에서 OkHttp 타임아웃(`InterruptedIOException: timeout`)으로 끝났습니다.
+- 12:00:36, 12:00:50, 12:00:59에 세 건이 거의 동시에 LLM을 호출했고, 두 건이 60004ms, 60006ms에서 타임아웃으로 끝났습니다.
+- HTTP 429, 메모리 부족, 재시작으로 인한 작업 유실은 기록되지 않았습니다.
+
+**원인 추적**
+
+- 구간을 나눠 보니 대기와 위키 API는 짧았고, 지연은 LLM 추론 구간에 몰려 있었습니다(로그로 확인).
+- 동시 호출이 겹칠 때 타임아웃이 난 점으로 보아, 공급자 쪽 동시 처리 한도에 걸려 요청이 대기했을 가능성이 있다고 보았습니다(추정, 검증하지 않음).
+- 메모리 큐를 키우면 OOM이나 재시작 시 작업 유실 위험이 있다는 점도 고려했습니다(설계 단계의 우려이며, 실제로 일어나지는 않았습니다).
+
+**검토하고 버린 대안**
+
+- `Semaphore(1)`로 동시 진입을 막고 나머지는 바로 통계 문구로 끝내는 방식: 정상 요청을 버리게 되어 제외했습니다.
+- 단일 스레드 풀(`queueCapacity=5`)에 `AbortPolicy`나 `DiscardOldestPolicy`를 거는 방식: 모든 속보는 결국 처리해야 하고, 메모리 큐의 한계도 그대로라 제외했습니다.
+- `CallerRunsPolicy`: Kafka 컨슈머 스레드가 막히므로 처음부터 제외했습니다.
+- 대기 중인 여러 건을 묶어 요약하는 마이크로 배치: 검토만 하고 구현하지 않았습니다.
+
+**1차 조치: 단일 파티션 Kafka 큐 (15:13, `445cb8f`)**
+
+- 요약 작업을 `wiki-burst-summary`(파티션 1) 토픽에 넣고 단일 컨슈머가 순서대로 처리하게 바꿨습니다. 이때 모델은 NIM의 `deepseek-ai/deepseek-v4.1-flash`였습니다.
+- 결과적으로 증상은 남았습니다. 15:28:33 로그에서 `llm=60529ms` 타임아웃 뒤 자동 재시도 1회(60초)가 이어져 단일 컨슈머가 약 122초 묶였고, 뒤 카드 3건이 `(AI 대기 중)`에 머무는 것을 로그와 화면에서 확인했습니다.
+
+**2차 조치: 공급자 교체 (15:52)**
+
+- 요약 모델을 Groq `openai/gpt-oss-120b`로 바꿨습니다. 16:07에는 체감상 2초 안팎으로 처리됐지만, 그때는 구간 로그를 남기지 않았습니다.
+
+**확인**
+
+- 2026-11-14 로컬 n=6에서 요약 1회 합계 중앙값 2.44s, LLM 구간 중앙값 1.36s였습니다([측정](#측정)).
+- 현재 설정은 `spring.ai.openai.timeout=15s`, `max-retries=0`입니다.
+
+**배운 점**
+
+- 단일 파티션 큐는 한 건씩 순서대로 처리하는 구조와 브로커 버퍼를 주었지만, 타임아웃 자체를 고치지는 못했습니다. 근본 원인은 LLM 공급자의 응답 지연이었고, 공급자를 바꿔서 해결했습니다.
+- 구조를 바꾸기 전에 구간별로 먼저 재야 했습니다.
+- 컨슈머 스레드 안에서 재시도하면 실패 한 건이 뒤 작업 전체를 막습니다. 이 부분은 [설계 결정 1](#1-llm-호출을-단일-파티션-kafka-큐로)의 다음 단계로 남겼습니다.
+
+### 2. 이벤트 하나 때문에 원천 스트림 전체가 끊김 (`bot: null`)
+
+**증상**: 2026-11-14 16:15:30 KST 로컬 로그에 `DecodingException: ... Cannot map null into type boolean`이 찍히고 Wikimedia SSE 연결이 끊겼습니다.
+
+**원인**: DTO의 `bot` 필드가 원시 `boolean`이었습니다. 스펙상 필수가 아닌 이 필드가 `null`로 오자 디코딩이 실패했고, 그 실패가 Flux 전체의 에러가 되어 `retryWhen`이 스트림을 통째로 다시 연결했습니다. `Last-Event-ID`를 쓰지 않으므로 재연결 사이의 이벤트는 받지 못합니다.
+
+**해결 (`97bcab1`)**
+
+- DTO의 `bot`을 `Boolean`으로 바꾸고, `toDomain()`에서 `null`을 `false`로 처리했습니다.
+- SSE 본문을 문자열로 받은 뒤 한 건씩 파싱합니다. 파싱에 실패하면 그 한 건만 로그를 남기고 건너뜁니다.
+- 연결 자체가 끊길 때만 `retryWhen`(1초부터 최대 1분, 지터 0.5)이 재연결합니다.
+
+**확인**: `bot`이 `null`일 때, 필드가 없을 때, `true`일 때를 각각 확인하는 단위 테스트 3개를 추가했습니다.
+
+**배운 점**: 외부 스키마의 선택 필드는 래퍼 타입으로 받습니다. 한 건의 실패가 스트림 전체로 번지지 않도록 실패 범위를 메시지 단위로 좁힙니다.
+
+## 측정
+
+> 출처: 2026-11-14 16:03–16:16 KST, 로컬 macOS, Java 21.0.4, Groq `openai/gpt-oss-120b`, 속보 요약 n=6. 로그 파일은 저장소에 넣지 않았습니다. n=6은 p95를 내기에 작아서 중앙값과 범위만 적었습니다.
+
+- `[BURST-TASK-QUEUE] wait=...ms`: 속보 판정부터 요약 컨슈머가 작업을 꺼낼 때까지의 큐 대기
+- `[BURST-PERF] total=...ms [revisions=..., diff=..., llm=...]`: 요약 시도 1회의 구간별 시간
+
+| 항목 | 중앙값 | 범위 | 로그 |
+| :--- | :--- | :--- | :--- |
+| 요약 1회 합계 (`total`) | 2.44s | 1.81–3.18s | `BURST-PERF` |
+| 위키 리비전 조회 (`revisions`) | 0.78s | 0.60–0.95s | `BURST-PERF` |
+| 위키 누적 diff (`diff`) | 0.39s | 0.33–0.61s | `BURST-PERF` |
+| LLM (Groq) (`llm`) | 1.36s | 0.78–1.90s | `BURST-PERF` |
+| 큐 대기 (`wait`) | 10.5ms | 7–49ms | `BURST-TASK-QUEUE` |
+
+MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2s로, LLM(약 1.4s)과 비슷한 비중입니다. 다음 개선 대상은 LLM만이 아니라 위키 API 호출입니다.
+
+카드에 표시되는 `(AI 요약 · Xs)`는 성공한 시도 1회의 시간입니다. 큐 대기, 실패한 첫 시도, 재시도 전 1초는 포함하지 않습니다.
+
+## 테스트
+
+`./gradlew test`로 실행합니다. 아래 개수는 2026-11-14 main 코드에서 `@Test` 메서드를 센 값입니다.
+
+| 테스트 | 대상 | 방식 | 개수 |
+| :--- | :--- | :--- | ---: |
+| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행) | `InMemoryWindowStateAdapter`로 Spring 없이 단위 테스트 | 10 |
+| `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답 시 통계 폴백, 첫 시도 실패 후 1회 재시도 | 가짜 포트로 단위 테스트 | 3 |
+| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위 | 단위 테스트 + JDK `HttpServer` 스텁 | 7 |
+| `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때 | 단위 테스트 | 3 |
+| `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`, Kafka와 Redis가 실행 중이어야 통과 | 1 |
+
+아직 다루지 않는 범위:
+
+- `RedisWindowStateAdapter`와 실제 Kafka 브로커를 거치는 통합 테스트
+- 5분 만료와 쿨다운 만료처럼 시간 경계에 걸린 동작
+
+## 한계와 다음 단계
+
+**주요 한계**
+
+- **처리 보장**: 두 Kafka 리스너 모두 예외를 삼키고 로그만 남기므로 실패한 메시지도 오프셋이 커밋될 수 있습니다. 자세한 내용은 [설계 결정 1](#1-llm-호출을-단일-파티션-kafka-큐로)에 있습니다.
+- **고유 편집자**: 봇 계정도 사람 수에 포함되므로, 봇 여러 계정과 사람 1회만으로도 속보가 날 수 있습니다.
+- **카드 매칭 (코드상 가능성, 재현 전)**: 버스트 제목을 메시지 문자열의 쉼표 앞까지로 읽고, 브라우저는 제목만으로 카드를 찾다가 못 찾으면 맨 위 카드를 고릅니다. 제목에 쉼표가 있거나 같은 제목이 다른 위키에 있으면 요약이 다른 카드에 붙을 수 있습니다.
+- **위키 필터**: `metawiki`처럼 백과사전이 아닌 위키도 `wiki`로 끝나면 필터를 통과합니다.
+- **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
+- **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
+- **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
+
+**다음 단계 (2026-11 기준)**
+
+- [ ] Kafka `DefaultErrorHandler` + DLT, 컨슈머 스레드를 막지 않는 재시도
+- [ ] Redis 윈도우를 Lua 스크립트로 원자화, 쿨다운을 `SET NX PX`로 이동
+- [ ] 코어에 `Clock` 주입, 시간 경계 테스트
+- [ ] Testcontainers로 Kafka·Redis 통합 테스트
+- [ ] 요약 성공률과 통계 폴백 비율, 수집 처리량 측정
+
+## 참고
+
+### 기술 스택
 
 | 영역 | 사용 기술 |
 | :--- | :--- |
@@ -83,120 +281,29 @@ com.tony.pelton
 | 프론트엔드 | 정적 `index.html`, HTML5 Canvas, Howler.js(Web Audio) |
 | 빌드 | Gradle Wrapper |
 
-모델 교체 경위와 당시 로컬 측정은 아래 [모델 전환 경위](#모델-전환-경위-당시-측정)에 적었습니다.
+### 환경 변수
 
-## 로컬 실행
-
-필요한 것: JDK 21, Docker. LLM 키는 선택입니다.
-
-```bash
-# 1) Redis와 Kafka 띄우기 (docker-compose.yml: redis:7-alpine 6379, apache/kafka:3.8.0 9092)
-docker compose up -d
-
-# 2) LLM 키 (값은 커밋하지 마세요. 없으면 AI 요약 없이 통계 문구로 동작합니다)
-export GROQ_API_KEY=...
-
-# 3) 애플리케이션 실행
-./gradlew bootRun
-
-# 4) 브라우저에서 http://localhost:8080 을 열고, 소리를 들으려면 화면을 한 번 클릭하세요
-```
-
-- 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
-- 테스트: `./gradlew test`. `PeltonApplicationTests`는 `@SpringBootTest`라 Kafka·Redis가 떠 있어야 통과하기 쉽습니다.
-- 로그: `logs/pelton.log` (일 단위·10MB 롤링, 7일 보관)
-
-## 환경 변수
-
-값은 적지 않습니다. 이름만 적습니다.
+실제 값은 커밋하지 않고 환경 변수로 주입합니다.
 
 | 이름 | 용도 | 필수 |
 | :--- | :--- | :--- |
 | `GROQ_API_KEY` | LLM API 키 (`spring.ai.openai.api-key`) | 선택. 없으면 AI 요약을 건너뛰고 통계 문구로 폴백 |
-| `NVIDIA_API_KEY` | `GROQ_API_KEY`가 없을 때 쓰는 이전 설정 잔여 키 | 선택 |
+| `NVIDIA_API_KEY` | `GROQ_API_KEY`가 없을 때 쓰는 NVIDIA NIM용 대체 키 | 선택 |
 | `GROQ_BASE_URL` | OpenAI 호환 엔드포인트 (기본 Groq) | 선택 |
 | `GROQ_AI_MODEL` | 요약 모델 이름 (기본 `openai/gpt-oss-120b`) | 선택 |
 
-Kafka 주소(`localhost:9092`)는 `application.properties`에 있고, Redis는 Spring Boot 기본값(`localhost:6379`)을 씁니다. HTTP 포트는 설정이 없어 스프링 기본값 8080입니다.
+Kafka 주소(`localhost:9092`)는 `application.properties`에 있고, Redis는 Spring Boot 기본값(`localhost:6379`)을 씁니다. HTTP 포트는 Spring 기본값 8080을 씁니다.
 
-## 설계 결정과 트레이드오프
+### 4단계 사운드
 
-### 1. LLM 동시성 제어를 단일 파티션 Kafka 큐로
+브라우저(`index.html`)가 SSE 이벤트 종류에 따라 Hatnote 계열 샘플을 재생합니다.
 
-속보 카드는 판정 즉시 보내고, 무거운 요약만 `wiki-burst-summary`(파티션 1)에 넣습니다. `BurstSummaryKafkaConsumer`가 `concurrency = 1`로 한 건씩 처리합니다. 처음에는 `ThreadPoolTaskExecutor` 병렬 워커를 썼다가(2026-11-12) 같은 날 이 구조로 바꿨습니다.
-
-- **얻은 것**: 같은 consumer group 안에서는 LLM을 동시에 부르는 곳이 하나뿐입니다. 작업이 메모리가 아니라 브로커에 남아서, 앱이 재시작해도 **커밋되지 않은** 작업은 다시 받을 수 있습니다.
-- **한계**: 처리량은 LLM 한 건의 지연에 묶입니다. `Thread.sleep(1s)` 재시도는 컨슈머 스레드를 막습니다. 「유실률 0%」는 성립하지 않습니다. `auto-offset-reset=latest`이고, 리스너가 예외를 삼키고 반환하면 오프셋은 커밋되며, 발행 실패는 수동 재시도에 맡깁니다. 브로커도 복제 1입니다.
-
-### 2. 슬라이딩 윈도우를 Redis ZSET으로
-
-문서별 키에 score=처리 시각(ms), member=이벤트 ID로 `ZADD`합니다. 조회 때 5분보다 오래된 항목을 지우고 `ZCOUNT`로 셉니다. 키 TTL은 10분입니다. 고유 편집자·봇 편집·글로벌 판정도 같은 방식으로 별도 키를 씁니다.
-
-- **얻은 것**: 경계에서 끊기지 않는 5분 창. 앱을 재시작해도 윈도우 상태는 남습니다.
-- **한계**: 쿨다운은 Redis가 아니라 코어의 `ConcurrentHashMap`이라 재시작하면 사라지고, 인스턴스 사이에 공유되지 않습니다. 창은 편집 시각이 아니라 처리 시각 기준이라, Kafka lag가 한 번에 풀리면 흩어진 편집이 5분 안에 몰린 것처럼 보일 수 있습니다.
-
-### 3. 헥사고날 코어
-
-판정 규칙은 포트에만 의존하고, 빈 조립은 `CoreConfig`에서만 합니다. Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 단위 테스트를 돌립니다. LLM 공급자를 다섯 번 바꾸는 동안 코어는 바뀌지 않았습니다. 다만 코어가 `System.currentTimeMillis()`를 직접 부르므로, 시간 만료 테스트는 까다롭습니다.
-
-### 4. 브라우저 전송은 SSE
-
-서버→브라우저 단방향 푸시라 `SseEmitter`와 `EventSource`를 씁니다. 브라우저→서버는 재시도 버튼 하나라 `POST /api/stream/burst/retry`로 충분합니다. 서버는 `summary_status`로 `PROCESSING`/`FAILED`만 보내고, `(AI 대기 중)`·`(AI 요약)`·`(통계 요약)` 표시는 브라우저가 정합니다. 재연결 사이에 놓친 이벤트는 다시 받지 않습니다(`Last-Event-ID` 미사용). 종료 시 `@PreDestroy`에서 Emitter를 `complete()` 합니다.
-
-### 5. 누적 diff는 리비전 조회 + compare
-
-N번 diff를 부르지 않습니다. `action=query&prop=revisions`로 최근 리비전 N개(최대 50)를 받은 뒤, 가장 오래된 리비전의 `parentid`부터 최신 `revid`까지 `action=compare`를 한 번 부릅니다. MediaWiki 호출은 최대 2회 (parentid와 revid가 같으면 compare 생략)입니다. 추가된 줄만 평문으로 바꿔 500자로 자릅니다. 삭제된 내용은 요약에 들어가지 않고, 「최근 N개 리비전」이 꼭 「최근 5분」과 같지는 않습니다.
-
-## 모델 전환 경위 (당시 측정)
-
-2026-11-11~12에 기본 모델을 Llama → `mistral-large-4` → `z-ai/glm-5.3-flash` → `deepseek-v4.1-flash` → Groq `openai/gpt-oss-120b`로 다섯 번 바꿨습니다. 코어 판정 로직은 그대로 두고, `ArticleSummaryPort` 구현과 설정만 교체했습니다.
-
-NVIDIA NIM을 쓰던 당시, 요약이 수십 초까지 늘어지는 병목을 로컬 로그로 확인했습니다.
-
-> 출처: 2026-11-12, NVIDIA NIM 환경, 로컬 로그 6건, 로그는 저장소 미포함 (`logs/`는 gitignore).
-
-- 큐 대기: 1–2ms (평균 1.8ms, 6건)
-- 위키 조회: 0.69–1.43s (평균 약 1.1s)
-- NVIDIA NIM 추론: 31.7–60.0s
-- OkHttp 기본 타임아웃 60초로 보인 기록: 60004ms, 60006ms
-
-Groq로 전환한 뒤, 위키 API와 LLM을 합친 체감은 **2초 전후**였습니다. 이는 재진님의 주관적 로컬 체감이며, 위키 API+LLM 합산·통계 미측정입니다. 이 절의 NIM 당시 숫자는 아래 현재 성능 표에 옮기지 않습니다.
-
-## 측정
-
-이 표는 **현재 Groq 환경**의 성능입니다.
-
-> 출처: 2026-11-14 16:03–16:16 KST, 로컬 macOS, Java 21.0.4, Groq `openai/gpt-oss-120b`, 속보 요약 n=6, 로그는 저장소 미포함 (`logs/`는 gitignore). n=6은 p95를 내기엔 작아서 중앙값과 범위만 적습니다.
-
-- `[BURST-TASK-QUEUE] wait=...ms`: 속보 판정부터 요약 컨슈머가 작업을 꺼낼 때까지의 큐 대기
-- `[BURST-PERF] total=...ms [revisions=..., diff=..., llm=...]`: 요약 시도 1회의 구간별 시간
-
-| 항목 | 중앙값 | 범위 | 로그 |
-| :--- | :--- | :--- | :--- |
-| 요약 1회 합계 (`total`) | 2.44s | 1.81–3.18s | `BURST-PERF` |
-| 위키 리비전 조회 (`revisions`) | 0.78s | 0.60–0.95s | `BURST-PERF` |
-| 위키 누적 diff (`diff`) | 0.39s | 0.33–0.61s | `BURST-PERF` |
-| LLM (Groq) (`llm`) | 1.36s | 0.78–1.90s | `BURST-PERF` |
-| 큐 대기 (`wait`) | 10.5ms | 7–49ms | `BURST-TASK-QUEUE` |
-| AI 요약 성공 / 통계 폴백 | (미측정) | | 화면 뱃지 |
-
-MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2s로, LLM(약 1.4s)과 비슷한 비중입니다. 다음 최적화는 LLM뿐 아니라 위키 API도 포함합니다.
-
-카드의 `(AI 요약 · Xs)`는 성공한 시도 1회의 시간입니다. 큐 대기, 실패한 첫 시도, 재시도 전 1초는 들어가지 않습니다.
-
-## 알려진 한계
-
-- **처리 보장**: 두 Kafka 리스너 모두 예외를 삼키고 로그만 남기므로, 실패한 메시지도 오프셋은 커밋될 수 있습니다. `auto-offset-reset=latest`입니다. 원천 Wikimedia SSE 재연결은 `Last-Event-ID`를 쓰지 않아, 끊긴 동안의 이벤트는 받지 못합니다.
-- **시간 기준**: 판정은 편집 시각(`WikimediaChangeEvent.timestamp`)이 아니라 처리 시각을 씁니다.
-- **고유 편집자**: 봇 계정도 사람 수에 포함됩니다. 봇 여러 계정과 사람 1회만으로도 속보가 날 수 있습니다.
-- **쿨다운**: 메모리에만 있어 재시작하거나 인스턴스가 여럿이면 중복 알림이 날 수 있습니다.
-- **카드 매칭 (추정, 재현 미확인)**: 버스트 제목을 메시지 문자열의 쉼표 앞까지로 읽고, 브라우저는 제목만으로 카드를 찾다 못 찾으면 맨 위 카드를 고릅니다. 제목에 쉼표가 있거나 같은 제목이 다른 위키에 있으면 요약이 엉뚱한 카드에 붙을 수 있습니다.
-- **위키 필터**: `wiki`로 끝나는 식별자 중 `metawiki` 같은 비백과도, `wikidatawiki`/`commonswiki`가 아니면 통과합니다.
-- **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
-- **수동 재시도 API**: 인증·검증·속도 제한이 없는 로컬 데모용입니다.
-- **프론트**: Howler를 cdnjs에서 로드하고 `integrity`가 없습니다. SSE `JSON.parse`에 try-catch가 없습니다.
-- **CI 없음**: `.github`가 없습니다.
-- **원천 SSE 디코딩 (수정함)**: `bot`이 null이거나 없으면 false로 넘깁니다. SSE 본문은 문자열로 받은 뒤 파싱하고, 실패한 한 건은 건너뜁니다. 연결이 끊기면 `retryWhen`이 재연결합니다(`Last-Event-ID` 없음). 2026-11-14 16:15:30 KST 로컬 로그의 `DecodingException`은 원시 `boolean`이 `bot: null`을 받지 못해 났습니다.
+| 단계 | 이벤트 | 음원 |
+| :--- | :--- | :--- |
+| Level 0 | 봇 편집 (`bot == true`) | `sounds/clav` 저음량 샘플 (140ms 간격 제한) |
+| Level 1 | 사람 일반 편집 | `sounds/celesta`, 문서 제목으로 음을 고름 |
+| Level 2 | 단일 언어 속보 (`local`) | `sounds/swells/swell1.mp3` |
+| Level 3 | 글로벌 속보 (`global`) | `swell2.mp3` 또는 `swell3.mp3` 중 무작위 |
 
 ## 크레딧과 라이선스
 

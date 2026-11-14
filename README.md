@@ -132,8 +132,8 @@ flowchart LR
 ### 3. 헥사고날 코어
 
 - **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
-- **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다.
-- **대가**: 시간은 생성자로 주입한 `Clock`으로 읽습니다. 테스트에서는 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다. 남은 제약은 쿨다운이 여전히 프로세스 메모리에만 있다는 점입니다.
+- **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
+- **대가**: 쿨다운은 여전히 코어의 프로세스 메모리에만 있어 재시작하면 사라지고 인스턴스끼리 공유되지 않습니다.
 - **다음 단계**: 쿨다운을 포트 뒤로 옮겨 Redis 구현과 함께 검증합니다.
 
 ### 4. 브라우저 전송은 SSE

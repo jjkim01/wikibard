@@ -35,18 +35,6 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final ConcurrentHashMap<String, Long> cooldownUntil = new ConcurrentHashMap<>();
 
-	public WikimediaStreamService(WindowStateStorePort windowStateStorePort, NotificationPort notificationPort) {
-		this(windowStateStorePort, notificationPort, task -> {
-		});
-	}
-
-	public WikimediaStreamService(
-			WindowStateStorePort windowStateStorePort,
-			NotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort) {
-		this(windowStateStorePort, notificationPort, burstTaskPublishPort, Clock.systemUTC());
-	}
-
 	public WikimediaStreamService(
 			WindowStateStorePort windowStateStorePort,
 			NotificationPort notificationPort,

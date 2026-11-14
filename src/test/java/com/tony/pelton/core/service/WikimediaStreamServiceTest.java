@@ -8,6 +8,7 @@ import com.tony.pelton.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -181,7 +182,8 @@ class WikimediaStreamServiceTest {
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
 				recording,
-				tasks::add);
+				tasks::add,
+				Clock.systemUTC());
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
@@ -219,7 +221,8 @@ class WikimediaStreamServiceTest {
 		WikimediaStreamService summarizing = new WikimediaStreamService(
 				new InMemoryWindowStateAdapter(),
 				recording,
-				tasks::add);
+				tasks::add,
+				Clock.systemUTC());
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));

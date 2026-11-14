@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.Clock;
+
 @RestController
 public class SoundscapeController {
 
@@ -18,11 +20,15 @@ public class SoundscapeController {
 
 	private final BurstTaskPublishPort burstTaskPublishPort;
 
+	private final Clock clock;
+
 	public SoundscapeController(
 			SoundscapeSseBroadcaster soundscapeSseBroadcaster,
-			BurstTaskPublishPort burstTaskPublishPort) {
+			BurstTaskPublishPort burstTaskPublishPort,
+			Clock clock) {
 		this.soundscapeSseBroadcaster = soundscapeSseBroadcaster;
 		this.burstTaskPublishPort = burstTaskPublishPort;
+		this.clock = clock;
 	}
 
 	@GetMapping(path = "/api/stream/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -37,7 +43,7 @@ public class SoundscapeController {
 				request.title(),
 				request.editCount(),
 				request.stats(),
-				System.currentTimeMillis()));
+				clock.millis()));
 		return ResponseEntity.ok().build();
 	}
 

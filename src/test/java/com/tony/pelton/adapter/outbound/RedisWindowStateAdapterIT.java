@@ -49,7 +49,7 @@ class RedisWindowStateAdapterIT {
 	}
 
 	@Test
-	void removesScoresAtOrBelowTheWindowStart() {
+	void removesScoresBelowTheWindowStart() {
 		String key = key();
 		adapter.record(key, T0, "keep");
 		adapter.record(key, T0 - 5_000, "drop");

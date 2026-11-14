@@ -30,9 +30,9 @@
 
 | 지표 | 값 | 조건 |
 | :--- | :--- | :--- |
-| 요약 1회 합계 | 중앙값 2.44s (1.81–3.18s) | 2026-11-14, 로컬 macOS, Groq `openai/gpt-oss-120b`, n=6 |
-| LLM 구간 | 31.7–60.0s → 중앙값 1.36s | NVIDIA NIM(2026-11-12, n=6) → Groq(2026-11-14, n=6) |
-| 요약 큐 대기 | 중앙값 10.5ms (7–49ms) | 2026-11-14, 로컬 macOS, n=6 |
+| 요약 1회 합계 | 중앙값 2.23s (1.69–3.18s) | 2026-11-14 16:03–17:58 KST, 로컬 macOS, Groq `openai/gpt-oss-120b`, n=38 |
+| LLM 구간 | 31.7–60.0s → 중앙값 1.12s | NVIDIA NIM(2026-11-12, n=6) → Groq(2026-11-14, n=38) |
+| 요약 큐 대기 | 중앙값 9ms (3–49ms) | 2026-11-14, 로컬 macOS, n=40 |
 
 모든 수치는 로컬 실행 로그에서 뽑았습니다. 로그 파일은 저장소에 넣지 않았습니다(`logs/`는 gitignore).
 
@@ -42,6 +42,8 @@
 2. 컨슈머가 본문 편집만 걸러 브라우저로 바로 보냅니다. 브라우저는 봇 편집과 사람 편집에 다른 소리를 냅니다.
 3. 판정 코어가 Redis 5분 창으로 속보를 판정하고, 통계 카드를 SSE로 즉시 보냅니다.
 4. 요약 작업은 Kafka `wiki-burst-summary`(파티션 1)에 넣습니다. 단일 컨슈머가 MediaWiki API(최대 2회)로 변경 내용을 모으고, Spring AI로 두 줄 요약을 만들어 카드를 갱신합니다.
+
+수집 연결이 끊기면 재연결 대기는 `transientErrors(true)`로 연속 실패만 셉니다. Wikimedia는 서버에서 약 15분마다 연결을 끊고(출처: wikitech EventStreams 문서), 다시 붙을 때는 `Last-Event-ID`로 이어 받습니다.
 
 서버가 남기는 로그와 카드 문구의 형식은 다음과 같습니다(코드 기준, 값은 실행마다 다릅니다).
 
@@ -69,7 +71,7 @@ export GROQ_API_KEY=...
 ```
 
 - 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1), 각각의 DLT(`.DLT`, 원본과 같은 파티션 수)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
-- 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관).
+- 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관). 테스트는 이 파일에 쓰지 않습니다.
 - Wikimedia 수집은 `pelton.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
 
 ## 아키텍처
@@ -186,7 +188,7 @@ flowchart LR
 
 **확인**
 
-- 2026-11-14 로컬 n=6에서 요약 1회 합계 중앙값 2.44s, LLM 구간 중앙값 1.36s였습니다([측정](#측정)).
+- 2026-11-14 로컬 실행(n=38)에서 요약 1회 합계 중앙값 2.23s, LLM 구간 중앙값 1.12s였습니다(측정).
 - 현재 설정은 `spring.ai.openai.timeout=15s`, `max-retries=0`입니다.
 
 **배운 점**
@@ -211,22 +213,42 @@ flowchart LR
 
 **배운 점**: 외부 스키마의 선택 필드는 래퍼 타입으로 받습니다. 한 건의 실패가 스트림 전체로 번지지 않도록 실패 범위를 메시지 단위로 좁힙니다.
 
+### 3. SSE 재연결이 점점 늦어짐
+
+**증상**: 약 15분 간격으로 끊김 WARN이 남고, 재연결이 성공했다는 로그는 없었습니다.
+
+**원인**: `transientErrors` 없이 실행 이후 누적 재시도 횟수로 지연을 계산했습니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서, "Server-side enforced timeout").
+
+**조치**: `273f5ce`에서 `transientErrors(true)`를 켰고, `ab2b484`에서 `Last-Event-ID`로 이어 받습니다.
+
+**확인**: 단위 테스트로 백오프 설정과 재연결 헤더를 확인했습니다.
+
+**배운 점**: 정상적으로 이벤트를 받은 뒤의 끊김도 누적 횟수에 넣으면 대기가 커집니다. 실제 공백 길이는 재지 않았으므로 계산상 최대 60초(지터 포함)라고만 적습니다.
+
 ## 측정
 
-> 출처: 2026-11-14 16:03–16:16 KST, 로컬 macOS, Java 21.0.4, Groq `openai/gpt-oss-120b`, 속보 요약 n=6. 로그 파일은 저장소에 넣지 않았습니다. n=6은 p95를 내기에 작아서 중앙값과 범위만 적었습니다.
+> 출처: 2026-11-14 16:03–17:58 KST 한 번의 로컬 실행. macOS, Java 21.0.4, Groq `openai/gpt-oss-120b`. 측정 실행은 2026-11-14 16:03 시작 코드이며, 요약 성공 경로는 이후 커밋에서 바뀌지 않았습니다. p95는 nearest-rank이며 n=38이라 참고값입니다.
 
 - `[BURST-TASK-QUEUE] wait=...ms`: 속보 판정부터 요약 컨슈머가 작업을 꺼낼 때까지의 큐 대기
 - `[BURST-PERF] total=...ms [revisions=..., diff=..., llm=...]`: 요약 시도 1회의 구간별 시간
 
-| 항목 | 중앙값 | 범위 | 로그 |
-| :--- | :--- | :--- | :--- |
-| 요약 1회 합계 (`total`) | 2.44s | 1.81–3.18s | `BURST-PERF` |
-| 위키 리비전 조회 (`revisions`) | 0.78s | 0.60–0.95s | `BURST-PERF` |
-| 위키 누적 diff (`diff`) | 0.39s | 0.33–0.61s | `BURST-PERF` |
-| LLM (Groq) (`llm`) | 1.36s | 0.78–1.90s | `BURST-PERF` |
-| 큐 대기 (`wait`) | 10.5ms | 7–49ms | `BURST-TASK-QUEUE` |
+| 항목 | n | 중앙값 | 범위 | p95 |
+| :--- | ---: | :--- | :--- | :--- |
+| 요약 1회 합계 (`total`) | 38 | 2.23s | 1.69–3.18s | 3.05s |
+| 위키 리비전 조회 (`revisions`) | 38 | 0.62s | 0.33–0.95s | 0.95s |
+| 위키 누적 diff (`diff`) | 38 | 0.37s | 0–0.79s | 0.61s |
+| LLM (Groq) (`llm`) | 38 | 1.12s | 0.78–1.90s | 1.85s |
+| 큐 대기 (`wait`) | 40 | 9ms | 3–49ms | 28ms |
 
-MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2s로, LLM(약 1.4s)과 비슷한 비중입니다. 다음 개선 대상은 LLM만이 아니라 위키 API 호출입니다.
+요약 작업 40건 중 LLM까지 간 것은 38건입니다. 제외한 2건은 metawiki 문서이고, 위키 재료를 못 가져와 LLM을 부르지 않았습니다. 이 실행 이후 수집 단계에서 위키백과가 아닌 위키는 빼도록 바꿨습니다.
+
+MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0s로, LLM(약 1.1s)과 비슷한 비중입니다. 다음 개선 대상은 LLM만이 아니라 위키 API 호출입니다.
+
+같은 실행에서 확인한 사실:
+
+- 5초 이상 걸린 요약 0건
+- LLM 타임아웃, HTTP 429, 요약 예외 0건
+- 같은 문서의 반복 요약 작업 0건(제목 40개가 모두 다름)
 
 카드에 표시되는 `(AI 요약 · Xs)`는 성공한 시도 1회의 시간입니다. 큐 대기, 실패한 첫 시도, 재시도 전 대기(2초)는 포함하지 않습니다.
 
@@ -244,13 +266,14 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 | `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`와 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
 | `BurstSummaryKafkaConsumerTest` | 요약 성공, 빈 응답의 즉시 통계 폴백, 요약 불가 예외 전파, 잘못된 JSON, 빈 페이로드, 소진 후 통계 폴백 | 가짜 포트로 단위 테스트 | 6 |
 | `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 코어를 부르지 않음 | 단위 테스트 | 2 |
+| `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기, 위키백과가 아닌 이벤트는 발행하지 않음 | 단위 테스트 + JDK `HttpServer` 스텁 | 4 |
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
 | `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같음 | Spring 없이 단위 테스트 | 1 |
-| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위 | 단위 테스트 + JDK `HttpServer` 스텁 | 7 |
-| `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때 | 단위 테스트 | 3 |
+| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException` | 단위 테스트 + JDK `HttpServer` 스텁 | 10 |
+| `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때, `server_name` 읽기 | 단위 테스트 | 4 |
 | `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
-| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT, 재시도 2회 후 DLT와 오프셋 진행, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
+| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT, 시도 2회(재시도 1회) 후 DLT와 오프셋 진행, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
 | `PeltonApplicationTests` | 스프링 컨텍스트 로딩 | `@SpringBootTest`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 1 |
 
 아직 다루지 않는 범위:
@@ -263,10 +286,10 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 
 **주요 한계**
 
-- **처리 보장**: 두 Kafka 리스너는 실패를 다시 던지고, 에러 핸들러가 제한된 횟수만큼 재시도한 뒤 원본을 `.DLT` 토픽에 남깁니다. DLT에 쌓인 메시지를 다시 넣는 도구는 아직 없습니다. `wiki-recentchange`를 재시도하면 같은 편집이 브라우저에 두 번 갈 수 있습니다.
+- **처리 보장**: 두 Kafka 리스너는 실패를 다시 던지고, 에러 핸들러가 제한된 횟수만큼 재시도한 뒤 원본을 `.DLT` 토픽에 남깁니다. DLT에 쌓인 메시지를 다시 넣는 도구는 아직 없습니다. `wiki-recentchange`를 재시도하면 같은 편집이 브라우저에 최대 세 번 갈 수 있습니다.
 - **고유 편집자**: 봇 계정도 사람 수에 포함되므로, 봇 여러 계정과 사람 1회만으로도 속보가 날 수 있습니다.
 - **카드 매칭 (코드상 가능성, 재현 전)**: 버스트 제목을 메시지 문자열의 쉼표 앞까지로 읽고, 브라우저는 제목만으로 카드를 찾다가 못 찾으면 맨 위 카드를 고릅니다. 제목에 쉼표가 있거나 같은 제목이 다른 위키에 있으면 요약이 다른 카드에 붙을 수 있습니다.
-- **위키 필터**: `metawiki`처럼 백과사전이 아닌 위키도 `wiki`로 끝나면 필터를 통과합니다.
+- **위키 필터**: 수집 단계에서 `*.wikipedia.org`만 남깁니다(테스트 위키 제외).
 - **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
 - **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
 - **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
@@ -274,6 +297,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.2
 **다음 단계 (2026-11 기준)**
 
 - [x] Kafka `DefaultErrorHandler` + DLT, 제한된 재시도 (`ea9a0b5`)
+- [x] SSE `Last-Event-ID` 이어 받기 (`ab2b484`)
 - [ ] 비차단 재시도(재시도 토픽)와 DLT 재처리
 - [ ] Redis 윈도우를 Lua 스크립트로 원자화, 쿨다운을 `SET NX PX`로 이동
 - [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`269e87e`)

@@ -34,7 +34,7 @@ flowchart TD
 
 수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 먼저 보낸 뒤, 요약 작업을 `wiki-burst-summary`(파티션 1, 복제 1)에 넣습니다. 요약 컨슈머가 그 작업을 한 건씩 처리합니다.
 
-원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5)로 재연결하며, `Last-Event-ID`는 쓰지 않습니다. `pelton.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
+원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. `server_name`이 `*.wikipedia.org`가 아니면 수집 단계에서 버리고 Kafka에 넣지 않습니다. `test.wikipedia.org`와 `test2.wikipedia.org`도 버립니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5, `transientErrors(true)`)로 재연결합니다. 백오프는 연속 실패 횟수 기준이라, 이벤트를 받은 뒤의 끊김은 다시 1초부터입니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서). 재연결에 성공하면 `[SSE] 연결됨`을 한 줄 남기고, `Last-Event-ID`로 이어 받습니다. `pelton.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
 
 ---
 
@@ -51,7 +51,7 @@ flowchart TD
 - 위키 식별자가 `wiki`로 끝남
 - `wikidatawiki`, `commonswiki`는 이름으로 제외
 
-`metawiki`처럼 `wiki`로 끝나는 다른 식별자는 이 필터를 통과합니다. 필터를 통과한 편집은 코어 판정과 별도로 `SoundscapeSseBroadcaster.broadcastEdit`로 나갑니다. 봇이면 Level 0, 사람이면 Level 1입니다.
+수집 단계(`WikimediaSseAdapter.isWikipedia`)에서 `server_name`이 `*.wikipedia.org`인 이벤트만 Kafka로 넣고, 이 컨슈머 필터는 그 뒤의 방어선입니다. 여기까지 도달한 편집은 코어 판정과 별도로 `SoundscapeSseBroadcaster.broadcastEdit`로 나갑니다. 봇이면 Level 0, 사람이면 Level 1입니다.
 
 ### 2.2 속보 조건
 
@@ -111,7 +111,7 @@ Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으�
 
 ### 3.3 모델
 
-Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`가 있으면 그것을, 없으면 `NVIDIA_API_KEY`를 씁니다. 키가 없거나 요약할 재료가 없으면 빈 문자열을 돌려주고 컨슈머가 바로 통계 문구로 폴백합니다. 모델 호출이 실패하면 `SummaryUnavailableException`을 던져 재시도 대상이 됩니다. 설정은 `spring.ai.openai.timeout=15s`, `spring.ai.openai.max-retries=0`입니다.
+Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`가 있으면 그것을, 없으면 `NVIDIA_API_KEY`를 씁니다. 키가 없거나 요약할 재료가 없으면 빈 문자열을 돌려주고 컨슈머가 바로 통계 문구로 폴백합니다. 재료 수집 단계에서 난 예외도 재료 없음으로 보고 빈 문자열을 돌려줍니다. 모델 호출 단계의 예외만 `SummaryUnavailableException`으로 감싸 재시도 대상이 됩니다. 설정은 `spring.ai.openai.timeout=15s`, `spring.ai.openai.max-retries=0`입니다.
 
 ### 3.4 카드 상태와 재시도
 

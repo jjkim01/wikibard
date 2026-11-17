@@ -31,9 +31,13 @@ public final class PeltonMeters {
 
 	public static final String CONSUME_EVENTS = "pelton.consume.events";
 
+	public static final String HISTORY_WRITE_FAILURES = "pelton.history.write.failures";
+
 	public static final String TAG_RESULT = "result";
 
 	public static final String TAG_TOPIC = "topic";
+
+	public static final String TAG_OPERATION = "operation";
 
 	public static final String AI = SummaryOutcome.AI.value();
 
@@ -53,11 +57,19 @@ public final class PeltonMeters {
 
 	public static final String SKIPPED = "skipped";
 
+	public static final String RECORD_DETECTED = "record_detected";
+
+	public static final String RECORD_PROCESSING = "record_processing";
+
+	public static final String RECORD_SUMMARY = "record_summary";
+
 	private static final List<String> OUTCOMES = List.of(AI, STATS_EMPTY, STATS_EXHAUSTED, STATS_PUBLISH_FAILED);
 
 	private static final List<String> INGEST_RESULTS = List.of(PUBLISHED, FILTERED, PARSE_FAILED);
 
 	private static final List<String> CONSUME_RESULTS = List.of(ARTICLE, SKIPPED);
+
+	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY);
 
 	private static final List<String> TOPICS = List.of(
 			KafkaTopics.WIKI_RECENTCHANGE_TOPIC,
@@ -79,6 +91,9 @@ public final class PeltonMeters {
 		}
 		for (String result : CONSUME_RESULTS) {
 			Counter.builder(CONSUME_EVENTS).tag(TAG_RESULT, result).register(registry);
+		}
+		for (String operation : HISTORY_OPERATIONS) {
+			Counter.builder(HISTORY_WRITE_FAILURES).tag(TAG_OPERATION, operation).register(registry);
 		}
 		for (String topic : TOPICS) {
 			Counter.builder(KAFKA_DELIVERY_FAILURES).tag(TAG_TOPIC, topic).register(registry);
@@ -129,6 +144,13 @@ public final class PeltonMeters {
 			return;
 		}
 		registry.counter(CONSUME_EVENTS, TAG_RESULT, result).increment();
+	}
+
+	public static void historyWriteFailure(MeterRegistry registry, String operation) {
+		if (!HISTORY_OPERATIONS.contains(operation)) {
+			return;
+		}
+		registry.counter(HISTORY_WRITE_FAILURES, TAG_OPERATION, operation).increment();
 	}
 
 	private static void incrementKnownTopic(MeterRegistry registry, String name, String topic) {

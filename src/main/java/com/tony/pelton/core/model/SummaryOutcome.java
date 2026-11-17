@@ -20,4 +20,11 @@ public enum SummaryOutcome {
 		return value;
 	}
 
+	/**
+	 * 이 결과로 요약이 끝났을 때의 최종 상태. AI 요약만 완료이고 나머지는 통계 문구 폴백이다.
+	 */
+	public SummaryStatus finalStatus() {
+		return this == AI ? SummaryStatus.COMPLETED : SummaryStatus.FALLBACK;
+	}
+
 }

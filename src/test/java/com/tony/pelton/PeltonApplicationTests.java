@@ -38,6 +38,16 @@ class PeltonApplicationTests {
 	}
 
 	@Test
+	void servesTheBurstHistoryOverHttp() throws Exception {
+		HttpResponse<String> response = HttpClient.newHttpClient().send(
+				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/bursts?limit=5")).GET().build(),
+				HttpResponse.BodyHandlers.ofString());
+
+		assertEquals(200, response.statusCode());
+		assertTrue(response.body().startsWith("["), response.body());
+	}
+
+	@Test
 	void exposesTheSummaryOutcomeMetric() throws Exception {
 		HttpResponse<String> response = HttpClient.newHttpClient().send(
 				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics/pelton.summary.outcome")).GET().build(),

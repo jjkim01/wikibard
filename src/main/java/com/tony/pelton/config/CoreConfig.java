@@ -1,5 +1,6 @@
 package com.tony.pelton.config;
 
+import com.tony.pelton.core.port.in.BurstHistoryQueryUseCase;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
@@ -9,6 +10,7 @@ import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
+import com.tony.pelton.core.service.BurstHistoryQueryService;
 import com.tony.pelton.core.service.BurstSummaryService;
 import com.tony.pelton.core.service.WikimediaStreamService;
 import org.springframework.context.annotation.Bean;
@@ -28,6 +30,11 @@ public class CoreConfig {
 			Clock clock) {
 		return new BurstSummaryService(
 				articleSummaryPort, notificationPort, burstTaskPublishPort, burstHistoryPort, clock);
+	}
+
+	@Bean
+	public BurstHistoryQueryUseCase burstHistoryQueryUseCase(BurstHistoryPort burstHistoryPort) {
+		return new BurstHistoryQueryService(burstHistoryPort);
 	}
 
 	@Bean(name = "wikimediaStreamUseCase")

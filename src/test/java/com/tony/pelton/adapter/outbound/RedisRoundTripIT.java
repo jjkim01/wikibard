@@ -4,6 +4,7 @@ import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.service.WikimediaStreamService;
 import com.tony.pelton.support.CountingStringRedisTemplate;
 import com.tony.pelton.support.MutableClock;
+import com.tony.pelton.support.NoopNotificationPort;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -51,8 +52,7 @@ class RedisRoundTripIT {
 		service = new WikimediaStreamService(
 				new RedisWindowStateAdapter(redis),
 				new RedisCooldownAdapter(redis),
-				message -> {
-				},
+				new NoopNotificationPort(),
 				task -> {
 				},
 				event -> {

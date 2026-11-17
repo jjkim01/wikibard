@@ -1,6 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.support.PeltonMeters;
+import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
@@ -151,7 +152,7 @@ class BurstSummaryKafkaConsumerTest {
 			List<String> statuses) {
 		NotificationPort notifications = new NotificationPort() {
 			@Override
-			public void send(String message) {
+			public void sendBurst(BurstAlert alert) {
 			}
 
 			@Override

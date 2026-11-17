@@ -1,5 +1,7 @@
 package com.tony.pelton.core.service;
 
+import com.tony.pelton.core.model.BurstAlert;
+import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
@@ -95,17 +97,18 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		}
 
 		long activeWikis = counts.activeWikis();
+		BurstLevel level = activeWikis >= 2 ? BurstLevel.GLOBAL : BurstLevel.LOCAL;
 		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d · 언어 %d"
 				.formatted(count, userCount, uniqueUsers, activeWikis);
 		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
-				.formatted(prefixOf(activeWikis), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
+				.formatted(prefixOf(level), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 		long triggeredAt = clock.millis();
-		notificationPort.send(message, stats);
+		notificationPort.sendBurst(new BurstAlert(event.wiki(), event.title(), level, message, stats));
 		burstTaskPublishPort.publish(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt));
 	}
 
-	private static String prefixOf(long activeWikis) {
-		if (activeWikis >= 2) {
+	private static String prefixOf(BurstLevel level) {
+		if (level == BurstLevel.GLOBAL) {
 			return "[🚨 위키 글로벌 속보]";
 		}
 		return "[ℹ️ 위키 속보]";

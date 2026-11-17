@@ -1,0 +1,50 @@
+package com.tony.pelton.adapter.outbound;
+
+import com.tony.pelton.adapter.sse.SoundscapeSseBroadcaster;
+import com.tony.pelton.core.model.BurstAlert;
+import com.tony.pelton.core.model.BurstLevel;
+import org.junit.jupiter.api.Test;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+
+class ConsoleNotificationAdapterTest {
+
+	private static final String STATS = "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1";
+
+	private final SoundscapeSseBroadcaster broadcaster = mock(SoundscapeSseBroadcaster.class);
+
+	private final ConsoleNotificationAdapter adapter = new ConsoleNotificationAdapter(broadcaster);
+
+	@Test
+	void broadcastsTheBurstWithTheFullTitleAndLowerCaseLevel() {
+		adapter.sendBurst(new BurstAlert("enwiki", "Tom, Dick and Harry", BurstLevel.GLOBAL, "메시지", STATS));
+
+		verify(broadcaster).broadcastBurst("global", "Tom, Dick and Harry", "enwiki", "메시지", STATS);
+	}
+
+	@Test
+	void omitsABlankStatsNote() {
+		adapter.sendBurst(new BurstAlert("enwiki", "Pelton", BurstLevel.LOCAL, "메시지", " "));
+
+		verify(broadcaster).broadcastBurst("local", "Pelton", "enwiki", "메시지", null);
+	}
+
+	@Test
+	void ignoresABlankSummaryUpdate() {
+		adapter.updateSummary("enwiki", "Pelton", "  ", 10L);
+
+		verify(broadcaster, never()).broadcastSummary(anyString(), anyString(), anyString(), anyLong());
+	}
+
+	@Test
+	void forwardsTheStrippedSummaryWithTheElapsedTime() {
+		adapter.updateSummary("enwiki", "Pelton", " 원인\n전말 ", 1200L);
+
+		verify(broadcaster).broadcastSummary("enwiki", "Pelton", "원인\n전말", 1200L);
+	}
+
+}

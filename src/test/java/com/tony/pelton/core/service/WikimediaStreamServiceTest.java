@@ -1,5 +1,7 @@
 package com.tony.pelton.core.service;
 
+import com.tony.pelton.core.model.BurstAlert;
+import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.out.NotificationPort;
@@ -175,6 +177,7 @@ class WikimediaStreamServiceTest {
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
 		assertTrue(message.startsWith("[🚨 위키 글로벌 속보]"));
+		assertEquals(BurstLevel.GLOBAL, notifications.alerts.get(0).level());
 		assertTrue(message.contains("참여 언어 2개"));
 	}
 
@@ -184,13 +187,16 @@ class WikimediaStreamServiceTest {
 		List<String> summaries = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
 			@Override
-			public void send(String message) {
-				summaries.add(null);
+			public void sendBurst(BurstAlert alert) {
+				summaries.add(alert.stats());
 			}
 
 			@Override
-			public void send(String message, String summary) {
-				summaries.add(summary);
+			public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
+			}
+
+			@Override
+			public void updateStatus(String wiki, String title, String status) {
 			}
 		};
 		WikimediaStreamService summarizing = new WikimediaStreamService(
@@ -222,17 +228,17 @@ class WikimediaStreamServiceTest {
 		List<String> updates = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
 			@Override
-			public void send(String message) {
-			}
-
-			@Override
-			public void send(String message, String summary) {
-				immediate.add(summary);
+			public void sendBurst(BurstAlert alert) {
+				immediate.add(alert.stats());
 			}
 
 			@Override
 			public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
 				updates.add(summary);
+			}
+
+			@Override
+			public void updateStatus(String wiki, String title, String status) {
 			}
 		};
 		WikimediaStreamService summarizing = new WikimediaStreamService(
@@ -290,9 +296,20 @@ class WikimediaStreamServiceTest {
 
 		private final List<String> messages = new ArrayList<>();
 
+		private final List<BurstAlert> alerts = new ArrayList<>();
+
 		@Override
-		public void send(String message) {
-			messages.add(message);
+		public void sendBurst(BurstAlert alert) {
+			messages.add(alert.message());
+			alerts.add(alert);
+		}
+
+		@Override
+		public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
+		}
+
+		@Override
+		public void updateStatus(String wiki, String title, String status) {
 		}
 
 	}

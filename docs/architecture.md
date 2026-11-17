@@ -19,7 +19,7 @@ flowchart TD
     CORE <-->|WindowStateStorePort| REDIS[(Redis ZSET<br/>RedisWindowStateAdapter)]
     CORE -->|BurstHistoryPort.recordDetected| HIST[BurstHistoryJpaAdapter]
     HIST --> PG[(PostgreSQL<br/>burst_history)]
-    CORE -->|NotificationPort.sendBurst| NOTI[ConsoleNotificationAdapter]
+    CORE -->|NotificationPort.sendBurst| NOTI[SoundscapeNotificationAdapter]
     NOTI -->|burst 이벤트| BC
     CORE -->|BurstSummaryUseCase.enqueue| SUM[BurstSummaryService]
     SUM -->|BurstTaskPublishPort| PUB[KafkaBurstTaskPublishAdapter]
@@ -197,7 +197,7 @@ com.tony.pelton
 │   │   ├── dto         WikimediaChangeDto
 │   │   └── web         SoundscapeController, BurstHistoryController
 │   ├── outbound        RedisWindowStateAdapter, RedisCooldownAdapter,
-│   │   │               ConsoleNotificationAdapter, SseEditBroadcastAdapter,
+│   │   │               SoundscapeNotificationAdapter, SseEditBroadcastAdapter,
 │   │   │               KafkaBurstTaskPublishAdapter
 │   │   ├── ai          SpringAiSummaryAdapter
 │   │   └── persistence BurstHistoryJpaAdapter, BurstHistoryEntity, BurstHistoryJpaRepository

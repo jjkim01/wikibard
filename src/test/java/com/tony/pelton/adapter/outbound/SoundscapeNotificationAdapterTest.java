@@ -13,7 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 
-class ConsoleNotificationAdapterTest {
+class SoundscapeNotificationAdapterTest {
 
 	private static final UUID ID = UUID.fromString("7b0e5f7e-5c1c-4a3e-9a47-2c2f0f7a1d11");
 
@@ -21,7 +21,7 @@ class ConsoleNotificationAdapterTest {
 
 	private final SoundscapeSseBroadcaster broadcaster = mock(SoundscapeSseBroadcaster.class);
 
-	private final ConsoleNotificationAdapter adapter = new ConsoleNotificationAdapter(broadcaster);
+	private final SoundscapeNotificationAdapter adapter = new SoundscapeNotificationAdapter(broadcaster);
 
 	@Test
 	void broadcastsTheBurstWithTheFullTitleAndLowerCaseLevel() {

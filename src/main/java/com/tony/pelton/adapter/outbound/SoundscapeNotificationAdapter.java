@@ -8,11 +8,11 @@ import org.springframework.stereotype.Component;
 import java.util.Locale;
 
 @Component
-public class ConsoleNotificationAdapter implements NotificationPort {
+public class SoundscapeNotificationAdapter implements NotificationPort {
 
 	private final SoundscapeSseBroadcaster soundscapeSseBroadcaster;
 
-	public ConsoleNotificationAdapter(SoundscapeSseBroadcaster soundscapeSseBroadcaster) {
+	public SoundscapeNotificationAdapter(SoundscapeSseBroadcaster soundscapeSseBroadcaster) {
 		this.soundscapeSseBroadcaster = soundscapeSseBroadcaster;
 	}
 

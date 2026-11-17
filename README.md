@@ -377,7 +377,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `BurstHistoryQueryServiceTest` | 조회 limit 보정 | 단위 테스트 | 3 |
 | `BurstSummaryKafkaConsumerTest` | 요약 성공(`ai`)과 소요·큐 대기, 빈 응답의 즉시 통계 폴백(`stats_empty`), 요약 불가 예외는 outcome 없음, 잘못된 JSON, 빈 페이로드, `burstId` 없는 옛 메시지, 소진 후 통계 폴백(`stats_exhausted`) | 가짜 포트와 `SimpleMeterRegistry`로 단위 테스트 | 8 |
 | `KafkaBurstTaskPublishAdapterTest` | 발행 실패 시 future 실패와 `stats_publish_failed`, 성공 시 지표 없음 | 단위 테스트 | 2 |
-| `ConsoleNotificationAdapterTest` | 쉼표가 든 제목과 레벨·`burstId` 전달, 빈 통계·빈 요약 처리 | Mockito로 단위 테스트 | 4 |
+| `SoundscapeNotificationAdapterTest` | 쉼표가 든 제목과 레벨·`burstId` 전달, 빈 통계·빈 요약 처리 | Mockito로 단위 테스트 | 4 |
 | `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 `skipped`, 본문 편집은 `article`이고 코어를 한 번 부름 | 단위 테스트 | 3 |
 | `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기와 `published`·연결 수, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 `filtered`, JSON이 아니면 `parse_failed` | 단위 테스트 + JDK `HttpServer` 스텁 | 6 |
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |

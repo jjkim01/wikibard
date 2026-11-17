@@ -240,7 +240,7 @@ flowchart LR
 
 **증상 (로그로 확인)**
 
-- 10:44에 요약을 `ThreadPoolTaskExecutor`(core=4, max=8) 병렬 워커로 처리하도록 바꾸고(`fe00cf7`), 11:10에 구간별 측정 로그를 추가했습니다(`b7a80e2`).
+- 10:44에 요약을 `ThreadPoolTaskExecutor`(core=4, max=8) 병렬 워커로 처리하도록 바꾸고(`4c48dfa`), 11:10에 구간별 측정 로그를 추가했습니다(`fe96f7c`).
 - 11:44 로그 6건(모델 `z-ai/glm-5.3-flash`)에서 스레드 풀 대기는 1–2ms, 위키 API는 0.69–1.43s였습니다. LLM 추론은 31.7s, 32.1s, 42.1s, 56.4s였고, 나머지 2건은 60.0s에서 OkHttp 타임아웃(`InterruptedIOException: timeout`)으로 끝났습니다.
 - 12:00:36, 12:00:50, 12:00:59에 세 건이 거의 동시에 LLM을 호출했고, 두 건이 60004ms, 60006ms에서 타임아웃으로 끝났습니다.
 - HTTP 429, 메모리 부족, 재시작으로 인한 작업 유실은 기록되지 않았습니다.
@@ -258,7 +258,7 @@ flowchart LR
 - `CallerRunsPolicy`: Kafka 컨슈머 스레드가 막히므로 처음부터 제외했습니다.
 - 대기 중인 여러 건을 묶어 요약하는 마이크로 배치: 검토만 하고 구현하지 않았습니다.
 
-**1차 조치: 단일 파티션 Kafka 큐 (15:13, `77245d8`)**
+**1차 조치: 단일 파티션 Kafka 큐 (15:13, `79f1910`)**
 
 - 요약 작업을 `wiki-burst-summary`(파티션 1) 토픽에 넣고 단일 컨슈머가 순서대로 처리하게 바꿨습니다. 이때 모델은 NIM의 `deepseek-ai/deepseek-v4.1-flash`였습니다.
 - 결과적으로 증상은 남았습니다. 15:28:33 로그에서 `llm=60529ms` 타임아웃 뒤 자동 재시도 1회(60초)가 이어져 단일 컨슈머가 약 122초 묶였고, 뒤 카드 3건이 `(AI 대기 중)`에 머무는 것을 로그와 화면에서 확인했습니다.
@@ -284,7 +284,7 @@ flowchart LR
 
 **원인**: DTO의 `bot` 필드가 원시 `boolean`이었습니다. 스펙상 필수가 아닌 이 필드가 `null`로 오자 디코딩이 실패했고, 그 실패가 Flux 전체의 에러가 되어 `retryWhen`이 스트림을 통째로 다시 연결했습니다. 당시에는 `Last-Event-ID`를 쓰지 않아 재연결 사이의 이벤트를 받지 못했습니다.
 
-**해결 (`18cdcaf`)**
+**해결 (`9f9afe0`)**
 
 - DTO의 `bot`을 `Boolean`으로 바꾸고, `toDomain()`에서 `null`을 `false`로 처리했습니다.
 - SSE 본문을 문자열로 받은 뒤 한 건씩 파싱합니다. 파싱에 실패하면 그 한 건만 로그를 남기고 건너뜁니다.
@@ -300,7 +300,7 @@ flowchart LR
 
 **원인**: `transientErrors` 없이 실행 이후 누적 재시도 횟수로 지연을 계산했습니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서, "Server-side enforced timeout").
 
-**조치**: `f6adbed`에서 `transientErrors(true)`를 켰고, `51dd0cd`에서 `Last-Event-ID`로 이어 받습니다. `65c7975`에서 서버가 4xx로 이어 받기 위치를 거절하면 그 위치를 비우고 최신 위치부터 다시 받습니다.
+**조치**: `d8e0393`에서 `transientErrors(true)`를 켰고, `5f7003f`에서 `Last-Event-ID`로 이어 받습니다. `6172581`에서 서버가 4xx로 이어 받기 위치를 거절하면 그 위치를 비우고 최신 위치부터 다시 받습니다.
 
 **확인**: 단위 테스트로 백오프 설정과 재연결 헤더를 확인했습니다.
 
@@ -436,13 +436,13 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 
 **다음 단계 (2026-11 기준)**
 
-- [x] Kafka `DefaultErrorHandler` + DLT, 제한된 재시도 (`a5ae19e`)
-- [x] SSE `Last-Event-ID` 이어 받기 (`51dd0cd`)
+- [x] Kafka `DefaultErrorHandler` + DLT, 제한된 재시도 (`775f0e2`)
+- [x] SSE `Last-Event-ID` 이어 받기 (`5f7003f`)
 - [ ] 비차단 재시도(재시도 토픽)와 DLT 재처리
-- [x] Redis 윈도우를 Lua 스크립트로 원자화 (`1ad6550`), 쿨다운을 `SET NX PX`로 이동 (`e6b3464`)
-- [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`1100d33`)
-- [x] Testcontainers로 Kafka·Redis 통합 테스트 (`1494ad1`)
-- [x] 요약 결과·Kafka 재시도·DLT·수집량 지표를 Actuator로 노출 (`92e7215`, `3cd8a02`)
+- [x] Redis 윈도우를 Lua 스크립트로 원자화 (`af0ade6`), 쿨다운을 `SET NX PX`로 이동 (`da79ceb`)
+- [x] 코어에 `Clock` 주입, 시간 경계 테스트 (`49d4fa8`)
+- [x] Testcontainers로 Kafka·Redis 통합 테스트 (`33ec8f3`)
+- [x] 요약 결과·Kafka 재시도·DLT·수집량 지표를 Actuator로 노출 (`344c88e`, `d624259`)
 - [ ] 요약 성공률, 통계 폴백 비율, 수집 처리량 실측
 - [ ] 같은 제목 다른 위키에서의 카드 매칭
 

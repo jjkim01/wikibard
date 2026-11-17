@@ -367,7 +367,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(120개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
+아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(119개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
@@ -386,7 +386,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent 조립과 전달, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 13 |
 | `InMemoryCooldownAdapterTest` | 쿨다운이 `until == now`이면 다시 열림 | Spring 없이 단위 테스트 | 1 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때, `server_name` 읽기 | 단위 테스트 | 4 |
-| `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL, Lua 관찰의 5분 경계·사용자 수·null 편집자 병합·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 10 |
+| `RedisWindowStateAdapterIT` | 고유 멤버 수, 같은 멤버 재관측, 키 TTL, Lua 관찰의 5분 경계·사용자 수·null 편집자 병합·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 9 |
 | `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstHistorySchemaIT` | Flyway 적용 후 인덱스, 상태·사유 CHECK 제약 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 4 |

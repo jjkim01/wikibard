@@ -127,7 +127,7 @@ Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으�
 
 ### 3.3 모델
 
-Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`가 있으면 그것을, 없으면 `NVIDIA_API_KEY`를 씁니다. 키가 없거나 요약할 재료가 없으면 빈 문자열을 돌려주고 컨슈머가 바로 통계 문구로 폴백합니다. 재료 수집 단계에서 난 예외도 재료 없음으로 보고 빈 문자열을 돌려줍니다. 모델 호출 단계의 예외만 `SummaryUnavailableException`으로 감싸 재시도 대상이 됩니다. 설정은 `spring.ai.openai.timeout=15s`, `spring.ai.openai.max-retries=0`입니다.
+Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 바꿉니다. 기본 모델은 `openai/gpt-oss-120b`이고 `GROQ_AI_MODEL`로 바꿀 수 있습니다. 키는 `GROQ_API_KEY`로 받습니다. 키가 없거나 요약할 재료가 없으면 빈 문자열을 돌려주고 컨슈머가 바로 통계 문구로 폴백합니다. 재료 수집 단계에서 난 예외도 재료 없음으로 보고 빈 문자열을 돌려줍니다. 모델 호출 단계의 예외만 `SummaryUnavailableException`으로 감싸 재시도 대상이 됩니다. 설정은 `spring.ai.openai.timeout=15s`, `spring.ai.openai.max-retries=0`입니다.
 
 ### 3.4 카드 상태와 재시도
 

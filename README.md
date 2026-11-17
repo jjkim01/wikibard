@@ -455,7 +455,6 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | 이름 | 용도 | 필수 |
 | :--- | :--- | :--- |
 | `GROQ_API_KEY` | LLM API 키 (`spring.ai.openai.api-key`) | 선택. 없으면 AI 요약을 건너뛰고 통계 문구로 폴백 |
-| `NVIDIA_API_KEY` | `GROQ_API_KEY`가 없을 때 쓰는 NVIDIA NIM용 대체 키 | 선택 |
 | `GROQ_BASE_URL` | OpenAI 호환 엔드포인트 (기본 Groq) | 선택 |
 | `GROQ_AI_MODEL` | 요약 모델 이름 (기본 `openai/gpt-oss-120b`) | 선택 |
 | `PELTON_CONTACT` | MediaWiki API 호출의 User-Agent에 붙일 연락처(이메일 또는 URL). 없으면 저장소 주소만 보냄 | 선택 |

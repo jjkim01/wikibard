@@ -44,7 +44,7 @@ class BurstSummaryKafkaRoundTripIT {
 
 	@Test
 	void deliversAPublishedTaskToTheSummaryConsumer() {
-		when(articleSummaryPort.summarizeMeasured(anyString(), anyString(), anyLong(), any(), anyString()))
+		when(articleSummaryPort.summarize(anyString(), anyString(), anyLong()))
 				.thenReturn(new ArticleSummaryResult("원인\n전말", 1200L));
 
 		burstTaskPublishPort.publish(new BurstTask(

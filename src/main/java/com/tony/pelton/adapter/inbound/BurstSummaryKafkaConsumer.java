@@ -13,7 +13,6 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
-import java.util.List;
 
 import io.micrometer.core.instrument.MeterRegistry;
 
@@ -59,8 +58,7 @@ public class BurstSummaryKafkaConsumer {
 		log.info("[BURST-TASK-QUEUE] wait={}ms title={}", waitMs, task.title());
 		PeltonMeters.recordQueueWait(meterRegistry, waitMs);
 		notificationPort.updateStatus(task.wiki(), task.title(), "PROCESSING");
-		ArticleSummaryResult result = articleSummaryPort.summarizeMeasured(
-				task.wiki(), task.title(), task.editCount(), List.of(), "");
+		ArticleSummaryResult result = articleSummaryPort.summarize(task.wiki(), task.title(), task.editCount());
 		if (result == null || result.text() == null || result.text().isBlank()) {
 			PeltonMeters.outcome(meterRegistry, PeltonMeters.STATS_EMPTY);
 			long elapsed = result == null ? 0L : result.totalElapsedMs();

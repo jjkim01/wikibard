@@ -36,7 +36,7 @@ class SpringAiSummaryAdapterTest {
 	void returnsEmptyWhenApiKeyIsMissing() {
 		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(null, "", WebClient.builder().build());
 
-		assertEquals("", adapter.summarize("enwiki", "Pelton", 3, List.of("주석"), "본문"));
+		assertEquals("", adapter.summarize("enwiki", "Pelton", 3).text());
 	}
 
 	@Test
@@ -136,10 +136,15 @@ class SpringAiSummaryAdapterTest {
 		RuntimeException timeout = new RuntimeException("timeout");
 		ChatClient chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
 		when(chatClient.prompt(any(Prompt.class)).call().content()).thenThrow(timeout);
-		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build());
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build()) {
+			@Override
+			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+				return new RevisionWindow(30L, 5L, List.of("주석"), "본문");
+			}
+		};
 
 		SummaryUnavailableException ex = assertThrows(SummaryUnavailableException.class,
-				() -> adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of("주석"), "본문"));
+				() -> adapter.summarize("enwiki", "Pelton", 3));
 
 		assertSame(timeout, ex.getCause());
 	}
@@ -148,9 +153,14 @@ class SpringAiSummaryAdapterTest {
 	void returnsTwoLinesWhenTheModelAnswers() {
 		ChatClient chatClient = mock(ChatClient.class, RETURNS_DEEP_STUBS);
 		when(chatClient.prompt(any(Prompt.class)).call().content()).thenReturn("원인\n전말\n셋째");
-		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build());
+		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build()) {
+			@Override
+			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+				return new RevisionWindow(30L, 5L, List.of("주석"), "본문");
+			}
+		};
 
-		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of("주석"), "본문");
+		ArticleSummaryResult result = adapter.summarize("enwiki", "Pelton", 3);
 
 		assertEquals("원인\n전말", result.text());
 	}
@@ -163,7 +173,7 @@ class SpringAiSummaryAdapterTest {
 				.build();
 		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", webClient);
 
-		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of(), "");
+		ArticleSummaryResult result = adapter.summarize("enwiki", "Pelton", 3);
 
 		assertEquals("", result.text());
 	}
@@ -178,7 +188,7 @@ class SpringAiSummaryAdapterTest {
 			}
 		};
 
-		ArticleSummaryResult result = adapter.summarizeMeasured("enwiki", "Pelton", 3, List.of(), "");
+		ArticleSummaryResult result = adapter.summarize("enwiki", "Pelton", 3);
 
 		assertEquals("", result.text());
 		verifyNoInteractions(chatClient);

@@ -72,43 +72,23 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 	}
 
 	@Override
-	public String summarize(String wiki, String title, long editCount, List<String> recentComments, String cumulativeDiffText) {
-		return summarizeMeasured(wiki, title, editCount, recentComments, cumulativeDiffText).text();
-	}
-
-	@Override
-	public ArticleSummaryResult summarizeMeasured(String wiki, String title, long editCount, List<String> recentComments, String cumulativeDiffText) {
+	public ArticleSummaryResult summarize(String wiki, String title, long editCount) {
 		String traceId = UUID.randomUUID().toString().substring(0, 8);
 		StopWatch watch = new StopWatch(traceId);
 		try {
 			if (apiKey.isBlank() || chatClient == null) {
 				return new ArticleSummaryResult("", 0L);
 			}
-			List<String> comments = recentComments == null ? List.of() : recentComments;
-			String diff = cumulativeDiffText == null ? "" : cumulativeDiffText;
-			if (comments.isEmpty() || diff.isBlank()) {
-				try {
-					RevisionWindow window = fetchWindow(wiki, title, editCount, watch);
-					if (window != null) {
-						if (comments.isEmpty()) {
-							comments = window.comments();
-						}
-						if (diff.isBlank()) {
-							diff = window.diffText();
-						}
-					}
-				}
-				catch (RuntimeException ex) {
-					stop(watch);
-					log.warn("위키 재료를 모으지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
-					comments = List.of();
-					diff = "";
-				}
+			RevisionWindow window = null;
+			try {
+				window = fetchWindow(wiki, title, editCount, watch);
 			}
-			else {
-				tick(watch, "fetch_revisions");
-				tick(watch, "fetch_diff");
+			catch (RuntimeException ex) {
+				stop(watch);
+				log.warn("위키 재료를 모으지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
 			}
+			List<String> comments = window == null ? List.of() : window.comments();
+			String diff = window == null ? "" : window.diffText();
 			if (comments.isEmpty() && diff.isBlank()) {
 				tick(watch, "llm_inference");
 				return new ArticleSummaryResult("", watch.getTotalTimeMillis());

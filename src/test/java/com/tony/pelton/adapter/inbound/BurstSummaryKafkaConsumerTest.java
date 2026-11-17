@@ -3,6 +3,7 @@ package com.tony.pelton.adapter.inbound;
 import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
+import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import io.micrometer.core.instrument.Timer;
@@ -33,7 +34,7 @@ class BurstSummaryKafkaConsumerTest {
 		List<Long> elapsed = new ArrayList<>();
 		List<String> statuses = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, editCount) -> new ArticleSummaryResult("원인\n전말", 5L),
 				(wiki, title, summary, elapsedMs) -> {
 					updates.add(summary);
 					elapsed.add(elapsedMs);
@@ -54,9 +55,9 @@ class BurstSummaryKafkaConsumerTest {
 		List<String> updates = new ArrayList<>();
 		List<Integer> calls = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> {
+				(wiki, title, editCount) -> {
 					calls.add(1);
-					return "";
+					return new ArticleSummaryResult("", 0L);
 				},
 				(wiki, title, summary, elapsedMs) -> updates.add(summary),
 				new ArrayList<>());
@@ -72,7 +73,7 @@ class BurstSummaryKafkaConsumerTest {
 	void rethrowsWhenTheSummaryIsUnavailable() throws Exception {
 		List<String> updates = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> {
+				(wiki, title, editCount) -> {
 					throw new SummaryUnavailableException(new IllegalStateException("timeout"));
 				},
 				(wiki, title, summary, elapsedMs) -> updates.add(summary),
@@ -87,7 +88,7 @@ class BurstSummaryKafkaConsumerTest {
 	@Test
 	void rethrowsOnMalformedPayload() {
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, editCount) -> new ArticleSummaryResult("원인\n전말", 5L),
 				(wiki, title, summary, elapsedMs) -> {
 				},
 				new ArrayList<>());
@@ -100,7 +101,7 @@ class BurstSummaryKafkaConsumerTest {
 	@Test
 	void rejectsANullPayload() {
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, editCount) -> new ArticleSummaryResult("원인\n전말", 5L),
 				(wiki, title, summary, elapsedMs) -> {
 				},
 				new ArrayList<>());
@@ -113,7 +114,7 @@ class BurstSummaryKafkaConsumerTest {
 		List<String> updates = new ArrayList<>();
 		List<Long> elapsed = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, editCount) -> new ArticleSummaryResult("원인\n전말", 5L),
 				(wiki, title, summary, elapsedMs) -> {
 					updates.add(summary);
 					elapsed.add(elapsedMs);
@@ -131,7 +132,7 @@ class BurstSummaryKafkaConsumerTest {
 	void recordsDurationAndQueueWaitWhenTheSummarySucceeds() throws Exception {
 		List<Long> elapsed = new ArrayList<>();
 		BurstSummaryKafkaConsumer consumer = consumer(
-				(wiki, title, editCount, recentComments, cumulativeDiffText) -> "원인\n전말",
+				(wiki, title, editCount) -> new ArticleSummaryResult("원인\n전말", 5L),
 				(wiki, title, summary, elapsedMs) -> elapsed.add(elapsedMs),
 				new ArrayList<>());
 

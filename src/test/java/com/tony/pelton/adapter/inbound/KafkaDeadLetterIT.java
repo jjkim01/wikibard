@@ -96,7 +96,7 @@ class KafkaDeadLetterIT {
 		String cause = headerText(dead, KafkaHeaders.DLT_EXCEPTION_CAUSE_FQCN);
 		assertNotNull(cause, headerText(dead, KafkaHeaders.DLT_EXCEPTION_FQCN));
 		assertTrue(cause.contains("tools.jackson"), cause);
-		verify(articleSummaryPort, never()).summarizeMeasured(any(), any(), anyLong(), any(), any());
+		verify(articleSummaryPort, never()).summarize(any(), any(), anyLong());
 		awaitCount(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC, dltBefore + 1d);
 		assertEquals(0d, outcomeSum() - outcomeBefore);
 	}
@@ -105,9 +105,9 @@ class KafkaDeadLetterIT {
 	void retriesThenDeadLettersAndMovesOn() throws Exception {
 		String broken = "Broken-" + UUID.randomUUID();
 		String healthy = "Healthy-" + UUID.randomUUID();
-		when(articleSummaryPort.summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any()))
+		when(articleSummaryPort.summarize(eq("enwiki"), eq(broken), anyLong()))
 				.thenThrow(new SummaryUnavailableException(new IllegalStateException("timeout")));
-		when(articleSummaryPort.summarizeMeasured(eq("enwiki"), eq(healthy), anyLong(), any(), any()))
+		when(articleSummaryPort.summarize(eq("enwiki"), eq(healthy), anyLong()))
 				.thenReturn(new ArticleSummaryResult("원인\n전말", 1200L));
 		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC);
 		double exhaustedBefore = outcome(PeltonMeters.STATS_EXHAUSTED);
@@ -118,13 +118,13 @@ class KafkaDeadLetterIT {
 		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis()));
 
 		verify(articleSummaryPort, timeout(30_000).times(2))
-				.summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any());
+				.summarize(eq("enwiki"), eq(broken), anyLong());
 		ConsumerRecord<String, String> dead = pollForKey(KafkaTopics.BURST_SUMMARY_DLT, "enwiki:" + broken);
 		assertNotNull(dead);
 		long originalOffset = headerLong(dead, KafkaHeaders.DLT_ORIGINAL_OFFSET);
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(healthy), eq("원인\n전말"), anyLong());
-		verify(articleSummaryPort, times(2)).summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any());
+		verify(articleSummaryPort, times(2)).summarize(eq("enwiki"), eq(broken), anyLong());
 		verify(notificationPort, times(1)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
 		assertTrue(awaitCommittedOffset(originalOffset + 1L));
 		awaitCount(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC, dltBefore + 1d);

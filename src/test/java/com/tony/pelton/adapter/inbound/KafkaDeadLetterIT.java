@@ -2,12 +2,18 @@ package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.support.KafkaTopics;
 import com.tony.pelton.adapter.support.PeltonMeters;
+import com.tony.pelton.core.model.BurstHistory;
+import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.model.SummaryOutcome;
+import com.tony.pelton.core.model.SummaryStatus;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
+import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
+import com.tony.pelton.support.BurstHistoryAwait;
 import com.tony.pelton.support.PostgresContainerConfiguration;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.apache.kafka.clients.admin.AdminClient;
@@ -71,6 +77,9 @@ class KafkaDeadLetterIT {
 	private BurstTaskPublishPort burstTaskPublishPort;
 
 	@Autowired
+	private BurstHistoryPort burstHistoryPort;
+
+	@Autowired
 	private Clock clock;
 
 	@Autowired
@@ -115,8 +124,13 @@ class KafkaDeadLetterIT {
 		double aiBefore = outcome(PeltonMeters.AI);
 		double failuresBefore = count(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaTopics.BURST_SUMMARY_TOPIC);
 
-		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis(), null));
-		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis(), null));
+		UUID brokenId = UUID.randomUUID();
+		UUID healthyId = UUID.randomUUID();
+		burstHistoryPort.recordDetected(detected(brokenId, broken));
+		burstHistoryPort.recordDetected(detected(healthyId, healthy));
+
+		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis(), brokenId));
+		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis(), healthyId));
 
 		verify(articleSummaryPort, timeout(30_000).times(2))
 				.summarize(eq("enwiki"), eq(broken), anyLong());
@@ -132,6 +146,14 @@ class KafkaDeadLetterIT {
 		awaitOutcome(PeltonMeters.STATS_EXHAUSTED, exhaustedBefore + 1d);
 		awaitOutcome(PeltonMeters.AI, aiBefore + 1d);
 		awaitAtLeast(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaTopics.BURST_SUMMARY_TOPIC, failuresBefore + 2d);
+
+		BurstHistory exhausted = BurstHistoryAwait.awaitStatus(burstHistoryPort, brokenId, SummaryStatus.FALLBACK);
+		assertEquals(SummaryOutcome.STATS_EXHAUSTED, exhausted.summaryOutcome());
+		assertEquals(2, exhausted.summaryAttempts());
+		BurstHistory completed = BurstHistoryAwait.awaitStatus(burstHistoryPort, healthyId, SummaryStatus.COMPLETED);
+		assertEquals(SummaryOutcome.AI, completed.summaryOutcome());
+		assertEquals("원인\n전말", completed.summary());
+		assertEquals(1, completed.summaryAttempts());
 	}
 
 	@Test
@@ -147,6 +169,10 @@ class KafkaDeadLetterIT {
 		assertNotNull(dead);
 		assertTrue(dead.partition() == partition);
 		awaitCount(PeltonMeters.KAFKA_DLT, KafkaTopics.WIKI_RECENTCHANGE_TOPIC, dltBefore + 1d);
+	}
+
+	private BurstHistory detected(UUID id, String title) {
+		return BurstHistory.detected(id, "enwiki", title, BurstLevel.LOCAL, 3L, 3L, 2L, 1L, clock.instant());
 	}
 
 	private ConsumerRecord<String, String> pollForKey(String topic, String key) {

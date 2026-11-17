@@ -2,6 +2,7 @@ package com.tony.pelton.core.port.in;
 
 import com.tony.pelton.core.model.BurstSummaryReport;
 import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.model.SummaryOutcome;
 
 /**
  * 속보 요약 작업을 큐에 넣고, 꺼내 처리하고, 실패하면 통계 문구로 되돌리는 인바운드 유스케이스.
@@ -22,6 +23,6 @@ public interface BurstSummaryUseCase {
 	/**
 	 * 요약을 포기하고 카드를 통계 문구로 확정한다.
 	 */
-	void fallBackToStats(BurstTask task);
+	void fallBackToStats(BurstTask task, SummaryOutcome reason);
 
 }

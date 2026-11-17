@@ -2,6 +2,7 @@ package com.tony.pelton.support;
 
 import com.tony.pelton.core.model.BurstSummaryReport;
 import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.model.SummaryOutcome;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 
 import java.util.ArrayList;
@@ -26,7 +27,7 @@ public class RecordingBurstSummaryUseCase implements BurstSummaryUseCase {
 	}
 
 	@Override
-	public void fallBackToStats(BurstTask task) {
+	public void fallBackToStats(BurstTask task, SummaryOutcome reason) {
 		throw new UnsupportedOperationException();
 	}
 

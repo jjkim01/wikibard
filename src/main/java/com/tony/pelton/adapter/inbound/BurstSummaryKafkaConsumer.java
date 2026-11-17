@@ -74,7 +74,7 @@ public class BurstSummaryKafkaConsumer {
 			return;
 		}
 		PeltonMeters.outcome(meterRegistry, SummaryOutcome.STATS_EXHAUSTED.value());
-		burstSummaryUseCase.fallBackToStats(task);
+		burstSummaryUseCase.fallBackToStats(task, SummaryOutcome.STATS_EXHAUSTED);
 	}
 
 }

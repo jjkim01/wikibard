@@ -23,8 +23,11 @@ public class CoreConfig {
 	public BurstSummaryUseCase burstSummaryUseCase(
 			ArticleSummaryPort articleSummaryPort,
 			NotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort) {
-		return new BurstSummaryService(articleSummaryPort, notificationPort, burstTaskPublishPort);
+			BurstTaskPublishPort burstTaskPublishPort,
+			BurstHistoryPort burstHistoryPort,
+			Clock clock) {
+		return new BurstSummaryService(
+				articleSummaryPort, notificationPort, burstTaskPublishPort, burstHistoryPort, clock);
 	}
 
 	@Bean(name = "wikimediaStreamUseCase")

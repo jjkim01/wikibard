@@ -1,5 +1,7 @@
 package com.tony.pelton.support;
 
+import com.tony.pelton.core.port.out.WindowCounts;
+import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
 import java.util.HashMap;
@@ -17,7 +19,23 @@ public class InMemoryWindowStateAdapter implements WindowStateStorePort {
 	private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 
 	@Override
-	public void record(String key, long epochMillis, String member) {
+	public WindowCounts observe(WindowObservation observation) {
+		record(observation.articleKey(), observation.nowEpochMillis(), observation.member());
+		if (observation.bot()) {
+			record(observation.botKey(), observation.nowEpochMillis(), observation.member());
+		}
+		record(observation.userKey(), observation.nowEpochMillis(), observation.user());
+		record(observation.globalKey(), observation.nowEpochMillis(), observation.wiki());
+		long from = observation.fromEpochMillisInclusive();
+		long now = observation.nowEpochMillis();
+		return new WindowCounts(
+				countBetween(observation.articleKey(), from, now),
+				countBetween(observation.userKey(), from, now),
+				countBetween(observation.botKey(), from, now),
+				countBetween(observation.globalKey(), from, now));
+	}
+
+	private void record(String key, long epochMillis, String member) {
 		windows.compute(key, (ignored, window) -> {
 			Window current = window == null ? new Window() : window;
 			current.record(epochMillis, member);
@@ -25,8 +43,7 @@ public class InMemoryWindowStateAdapter implements WindowStateStorePort {
 		});
 	}
 
-	@Override
-	public long countBetween(String key, long fromEpochMillisInclusive, long toEpochMillisInclusive) {
+	private long countBetween(String key, long fromEpochMillisInclusive, long toEpochMillisInclusive) {
 		long[] count = new long[1];
 		windows.computeIfPresent(key, (ignored, window) -> {
 			count[0] = window.countBetween(fromEpochMillisInclusive, toEpochMillisInclusive);

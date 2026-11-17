@@ -31,20 +31,6 @@ public class RedisWindowStateAdapter implements WindowStateStorePort {
 	}
 
 	@Override
-	public void record(String key, long epochMillis, String member) {
-		redisTemplate.opsForZSet().add(key, member, (double) epochMillis);
-		redisTemplate.expire(key, KEY_TTL);
-	}
-
-	@Override
-	public long countBetween(String key, long fromEpochMillisInclusive, long toEpochMillisInclusive) {
-		redisTemplate.opsForZSet().removeRangeByScore(key, 0, fromEpochMillisInclusive - 1);
-		Long count = redisTemplate.opsForZSet()
-				.count(key, (double) fromEpochMillisInclusive, (double) toEpochMillisInclusive);
-		return count == null ? 0L : count;
-	}
-
-	@Override
 	public WindowCounts observe(WindowObservation observation) {
 		List<Object> raw = redisTemplate.execute(
 				windowObserve,

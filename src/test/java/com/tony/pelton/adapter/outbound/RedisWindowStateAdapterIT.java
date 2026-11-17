@@ -40,42 +40,36 @@ class RedisWindowStateAdapterIT {
 
 	@Test
 	void countsThreeDistinctMembersInTheInclusiveWindow() {
-		String key = key();
-		adapter.record(key, T0, "a");
-		adapter.record(key, T0 + 1_000, "b");
-		adapter.record(key, T0 + 2_000, "c");
+		String article = key();
+		long from = T0 - 300_000L;
+		adapter.observe(observation(article, T0, from, "a", "ann", "enwiki", false));
+		adapter.observe(observation(article, T0 + 1_000, from, "b", "ann", "enwiki", false));
 
-		assertEquals(3L, adapter.countBetween(key, T0, T0 + 2_000));
+		WindowCounts counts = adapter.observe(observation(article, T0 + 2_000, from, "c", "ann", "enwiki", false));
+
+		assertEquals(3L, counts.edits());
 	}
 
 	@Test
-	void doesNotIncreaseTheCountWhenTheSameMemberIsRecordedAgain() {
-		String key = key();
-		adapter.record(key, T0, "a");
-		adapter.record(key, T0 + 1_000, "b");
-		adapter.record(key, T0 + 2_000, "c");
-		adapter.record(key, T0 + 1_500, "b");
+	void doesNotIncreaseTheCountWhenTheSameMemberIsObservedAgain() {
+		String article = key();
+		long from = T0 - 300_000L;
+		adapter.observe(observation(article, T0, from, "a", "ann", "enwiki", false));
+		adapter.observe(observation(article, T0 + 1_000, from, "b", "ann", "enwiki", false));
+		adapter.observe(observation(article, T0 + 2_000, from, "c", "ann", "enwiki", false));
 
-		assertEquals(3L, adapter.countBetween(key, T0, T0 + 2_000));
-	}
+		WindowCounts counts = adapter.observe(observation(article, T0 + 2_500, from, "b", "ann", "enwiki", false));
 
-	@Test
-	void removesScoresBelowTheWindowStart() {
-		String key = key();
-		adapter.record(key, T0, "keep");
-		adapter.record(key, T0 - 5_000, "drop");
-		assertEquals(2L, redis.opsForZSet().zCard(key));
-
-		assertEquals(1L, adapter.countBetween(key, T0, T0));
-		assertEquals(1L, redis.opsForZSet().zCard(key));
+		assertEquals(3L, counts.edits());
+		assertEquals(3L, redis.opsForZSet().zCard(article));
 	}
 
 	@Test
 	void setsKeyTtlWithinTenMinutes() {
-		String key = key();
-		adapter.record(key, T0, "a");
+		String article = key();
+		adapter.observe(observation(article, T0, T0 - 300_000L, "a", "ann", "enwiki", false));
 
-		Long ttl = redis.getExpire(key);
+		Long ttl = redis.getExpire(article);
 		assertNotNull(ttl);
 		assertTrue(ttl > 0L && ttl <= 600L);
 	}
@@ -85,7 +79,7 @@ class RedisWindowStateAdapterIT {
 		String article = key();
 		long now = T0 + 300_000L;
 		long from = now - 300_000L;
-		adapter.record(article, from, "edge");
+		redis.opsForZSet().add(article, "edge", from);
 
 		WindowCounts counts = adapter.observe(observation(article, now, from, "fresh", "ann", "enwiki", false));
 
@@ -98,7 +92,7 @@ class RedisWindowStateAdapterIT {
 		String article = key();
 		long now = T0 + 300_000L;
 		long from = now - 300_000L;
-		adapter.record(article, from - 1, "stale");
+		redis.opsForZSet().add(article, "stale", from - 1);
 
 		WindowCounts counts = adapter.observe(observation(article, now, from, "fresh", "ann", "enwiki", false));
 

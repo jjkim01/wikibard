@@ -5,28 +5,10 @@ package com.tony.pelton.core.port.out;
  */
 public interface WindowStateStorePort {
 
-	void record(String key, long epochMillis, String member);
-
-	long countBetween(String key, long fromEpochMillisInclusive, long toEpochMillisInclusive);
-
 	/**
-	 * 네 키를 기록한 뒤 같은 시각 기준으로 센다.
-	 * 이 기본 구현은 명령을 나누어 호출하므로 원자적이지 않다.
+	 * 편집 한 건을 네 개의 윈도우에 기록하고, 같은 시각 기준으로 센 건수를 돌려준다.
+	 * 기록과 집계는 하나의 원자적 연산이어야 한다.
 	 */
-	default WindowCounts observe(WindowObservation observation) {
-		record(observation.articleKey(), observation.nowEpochMillis(), observation.member());
-		if (observation.bot()) {
-			record(observation.botKey(), observation.nowEpochMillis(), observation.member());
-		}
-		record(observation.userKey(), observation.nowEpochMillis(), observation.user());
-		record(observation.globalKey(), observation.nowEpochMillis(), observation.wiki());
-		long from = observation.fromEpochMillisInclusive();
-		long now = observation.nowEpochMillis();
-		return new WindowCounts(
-				countBetween(observation.articleKey(), from, now),
-				countBetween(observation.userKey(), from, now),
-				countBetween(observation.botKey(), from, now),
-				countBetween(observation.globalKey(), from, now));
-	}
+	WindowCounts observe(WindowObservation observation);
 
 }

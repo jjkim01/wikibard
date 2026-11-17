@@ -1,6 +1,6 @@
 # Pelton
 
-전 세계 위키백과 편집 스트림에서 편집이 몰리는 문서를 실시간으로 잡아, 소리와 두 줄 요약으로 알려 주는 Kafka·Redis·Spring AI 스트리밍 시스템입니다.
+전 세계 위키백과 편집 스트림에서 편집이 몰리는 문서를 실시간으로 잡아, 소리와 두 줄 요약으로 알려 주고 PostgreSQL에 이력으로 남기는 Kafka·Redis·Spring AI 스트리밍 시스템입니다.
 
 [아키텍처 상세](docs/architecture.md) · [설계 결정](#설계-결정과-트레이드오프) · [트러블슈팅](#트러블슈팅) · [측정](#측정) · [테스트](#테스트)
 
@@ -11,6 +11,8 @@
 - [동작 흐름](#동작-흐름)
 - [빠른 시작](#빠른-시작)
 - [아키텍처](#아키텍처)
+- [모듈별 책임](#모듈별-책임)
+- [속보 이력 저장](#속보-이력-저장)
 - [속보 판정 규칙](#속보-판정-규칙)
 - [설계 결정과 트레이드오프](#설계-결정과-트레이드오프)
 - [트러블슈팅](#트러블슈팅)
@@ -24,8 +26,9 @@
 
 ## 이 프로젝트로 보여주려는 것
 
-- **포트·어댑터로 나눈 Spring 애플리케이션**: 속보 판정 코어는 Spring, Kafka, Redis에 의존하지 않는 순수 Java이고, 빈 조립은 `CoreConfig` 한 곳에서 합니다. 윈도우와 쿨다운도 포트 뒤에 두어, 판정 규칙은 인메모리 구현으로 단위 테스트하고 Redis 구현은 Testcontainers에서 같은 이벤트 시퀀스의 결과를 비교합니다.
+- **포트·어댑터로 나눈 Spring 애플리케이션**: 속보 판정 코어는 Spring, Kafka, Redis에 의존하지 않는 순수 Java이고, 빈 조립은 `CoreConfig` 한 곳에서 합니다. 윈도우와 쿨다운도 포트 뒤에 두어, 판정 규칙은 인메모리 구현으로 단위 테스트하고 Redis 구현은 Testcontainers에서 같은 이벤트 시퀀스의 결과를 비교합니다. 의존 방향(코어는 프레임워크와 어댑터를 모르고, 인바운드와 아웃바운드 어댑터는 서로 모른다)은 ArchUnit 테스트로 검증합니다.
 - **Kafka 파티셔닝과 실패 처리**: 편집 이벤트를 `wiki:title` 키로 파티셔닝하고, LLM 요약은 단일 파티션 큐에서 한 건씩 처리합니다. 실패는 `DefaultErrorHandler`가 제한된 횟수만 재시도한 뒤 `.DLT` 토픽에 남기고, 역직렬화·검증 오류는 재시도 없이 바로 보냅니다.
+- **이력 저장과 실패 격리**: 속보 한 건의 감지부터 요약 결과까지를 PostgreSQL(Spring Data JPA + Flyway)에 남깁니다. 쓰기는 호출마다 짧은 트랜잭션 하나이고, 실패해도 실시간 흐름을 막지 않도록 삼킨 뒤 지표로만 셉니다.
 - **Redis 원자 연산**: 5분 슬라이딩 윈도우의 기록·정리·카운트를 Lua 스크립트 하나로 실행하고, 쿨다운은 `SET NX PX`로 인스턴스 사이에 공유합니다.
 - **끊기는 외부 스트림 다루기**: 서버가 약 15분마다 끊는 Wikimedia SSE(출처: wikitech EventStreams 문서)를 `Last-Event-ID`로 이어 받고, 연속 실패만 세는 백오프로 재연결합니다.
 - **측정으로 원인을 좁히는 개발**: 구간별 지연을 로그로 나눠 재서 60초 타임아웃의 원인을 LLM 추론 구간으로 좁혔습니다. 공급자를 바꾼 뒤 다시 재서, 이제는 위키 API 호출이 LLM과 비슷한 비중이라는 것을 확인했습니다. 요약 결과, 재시도·DLT, 수집량은 Micrometer 지표로 `/actuator/metrics`에 노출합니다.
@@ -45,6 +48,7 @@
 2. 컨슈머가 본문 편집만 걸러 브라우저로 바로 보냅니다. 브라우저는 봇 편집과 사람 편집에 다른 소리를 냅니다.
 3. 판정 코어가 Redis 5분 창으로 속보를 판정하고, 통계 카드를 SSE로 즉시 보냅니다.
 4. 요약 작업은 Kafka `wiki-burst-summary`(파티션 1)에 넣습니다. 단일 컨슈머가 MediaWiki API(최대 2회)로 변경 내용을 모으고, Spring AI로 두 줄 요약을 만들어 카드를 갱신합니다.
+5. 속보를 판정한 순간 PostgreSQL `burst_history`에 요약 대기 행을 남기고, 요약을 시작하고 끝낼 때마다 같은 행을 갱신합니다. `GET /api/bursts`로 최근 이력을 봅니다.
 
 수집 연결이 끊기면 재연결 대기는 `transientErrors(true)`로 연속 실패만 셉니다. Wikimedia는 서버에서 약 15분마다 연결을 끊고(출처: wikitech EventStreams 문서), 다시 붙을 때는 `Last-Event-ID`로 이어 받습니다.
 
@@ -61,7 +65,9 @@
 필요한 것: JDK 21, Docker. LLM 키는 선택입니다.
 
 ```bash
-# 1) Redis와 Kafka를 띄웁니다 (docker-compose.yml: redis:7-alpine 6379, apache/kafka:3.8.0 9092)
+# 1) 이력 DB 비밀번호를 정하고 Redis, Kafka, PostgreSQL을 띄웁니다
+#    (docker-compose.yml: redis:7-alpine 6379, apache/kafka:3.8.0 9092, postgres:16-alpine 5432)
+export PELTON_DB_PASSWORD=...
 docker compose up -d
 
 # 2) LLM 키(선택). 키가 없으면 AI 요약 없이 통계 문구로 동작합니다. 키 값은 커밋하지 않습니다.
@@ -76,6 +82,8 @@ export GROQ_API_KEY=...
 - 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1), 각각의 DLT(`.DLT`, 원본과 같은 파티션 수)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
 - 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관). 테스트는 이 파일에 쓰지 않습니다.
 - 실행 중 지표는 `http://localhost:8080/actuator/metrics`에서 봅니다(노출 범위: `health`, `metrics`).
+- 같은 셸에서 `PELTON_DB_PASSWORD`를 내보낸 채 실행해야 앱이 DB에 접속합니다. 스키마는 시작할 때 Flyway가 적용합니다.
+- 이력 확인: `curl -s 'localhost:8080/api/bursts?limit=5'`
 - Wikimedia 수집은 `pelton.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
 
 ## 아키텍처
@@ -98,6 +106,11 @@ flowchart LR
     BSC --> LLM[Spring AI ChatClient → Groq]
     BSC -.->|재시도 소진| DLT["wiki-burst-summary.DLT"]
   end
+  subgraph Record[이력]
+    CORE -->|recordDetected| PG[(PostgreSQL burst_history)]
+    BSC -->|recordProcessing, recordSummary| PG
+    API[GET /api/bursts] --> PG
+  end
   subgraph Deliver[전달]
     KC -->|edit| BR[SseEmitter]
     CORE -->|burst 통계 카드| BR
@@ -107,6 +120,54 @@ flowchart LR
 ```
 
 어댑터별 연결, 재시도 경로, 패키지 구조는 [docs/architecture.md](docs/architecture.md)에 정리했습니다.
+
+## 모듈별 책임
+
+| 패키지 | 책임 | 의존해도 되는 것 |
+| :--- | :--- | :--- |
+| `core.model` | 편집 이벤트, 속보 알림·작업, 속보 이력과 그 상태 열거형 | `java.*` |
+| `core.port.in` | 코어가 제공하는 유스케이스: 편집 처리, 요약 큐잉·처리·폴백, 이력 조회 | 코어 |
+| `core.port.out` | 코어가 필요로 하는 것: 윈도우 저장, 쿨다운, 알림, 편집 전달, 요약 모델, 요약 큐, 이력 저장 | 코어 |
+| `core.service` | 속보 판정 규칙(`WikimediaStreamService`), 요약 흐름(`BurstSummaryService`), 이력 조회 | 코어 |
+| `adapter.inbound` | Wikimedia SSE 수집, Kafka 컨슈머 두 개(편집 필터, 요약 소비), HTTP 컨트롤러(SSE 구독, 수동 재시도, 이력 조회) | 코어의 `port.in`·`model` |
+| `adapter.outbound` | Redis 윈도우·쿨다운, Kafka 요약 큐 발행, 화면 알림·편집 전달, Spring AI 요약(`ai`), PostgreSQL 이력(`persistence`) | 코어의 `port.out`·`model` |
+| `adapter.sse` | 화면 SSE 연결 목록. 구독(인바운드)과 전송(아웃바운드)이 함께 쓰므로 공유 | 없음 |
+| `adapter.support` | Kafka 토픽 이름, Micrometer 지표 이름과 기록 헬퍼 | 코어 모델 |
+| `config` | 빈 조립(`CoreConfig`), Kafka 토픽·에러 핸들러, 시계, 지표 등록 | 전부 |
+
+규칙은 `HexagonalArchitectureTest`가 검증합니다.
+
+- 코어는 코어 자신과 `java.*`만 참조합니다.
+- 어댑터는 `config`를 참조하지 않습니다.
+- 인바운드 어댑터와 아웃바운드 어댑터는 서로 참조하지 않습니다.
+- 인바운드 어댑터는 `core.service` 구현 대신 포트만 부릅니다.
+
+## 속보 이력 저장
+
+속보 한 건이 `burst_history` 한 행입니다. 편집 이벤트는 초당 수십 건이고 윈도우 상태는 Redis가 맡으므로 저장하지 않습니다.
+
+| 컬럼 | 의미 |
+| :--- | :--- |
+| `id` (UUID, PK) | 코어가 속보를 판정할 때 만든 `burstId`. Kafka 작업과 화면 카드가 같은 값을 들고 다닙니다 |
+| `wiki`, `title`, `level` | 위키, 문서, `LOCAL`/`GLOBAL` |
+| `edit_count`, `human_edit_count`, `unique_editor_count`, `active_wiki_count` | 판정에 쓴 최근 5분 집계 |
+| `summary_status` | `PENDING` → `PROCESSING` → `COMPLETED`(AI 요약) 또는 `FALLBACK`(통계 문구) |
+| `summary_outcome` | `AI`, `STATS_EMPTY`, `STATS_EXHAUSTED`, `STATS_PUBLISH_FAILED` |
+| `summary`, `summary_elapsed_ms` | AI 요약 본문과 소요 시간. 폴백이면 비어 있습니다 |
+| `summary_attempts` | 요약 처리를 시작한 횟수. Kafka 재시도와 수동 재시도를 셉니다 |
+| `detected_at`, `summarized_at` | 감지 시각, 요약 확정 시각 |
+
+인덱스는 최근 목록 조회용 `(detected_at DESC)`와 문서별 이력용 `(wiki, title, detected_at DESC)`입니다. 상태 값은 CHECK 제약으로 막고, 스키마는 Flyway(`db/migration/V1__create_burst_history.sql`)만 바꿉니다. Hibernate는 `ddl-auto=validate`로 엔티티와 스키마가 어긋나면 시작을 거부합니다.
+
+기록 시점은 세 곳입니다.
+
+| 시점 | 호출 | 행의 변화 |
+| :--- | :--- | :--- |
+| 쿨다운을 얻어 속보 확정, 알림·발행 전 | `recordDetected` | `PENDING` 행 생성 |
+| 요약 컨슈머가 작업을 꺼낸 직후(재시도마다) | `recordProcessing` | `PROCESSING`, 시도 횟수 +1 |
+| 요약이 끝났을 때 | `recordSummary` | `COMPLETED`/`FALLBACK`, 사유, 본문, 소요 |
+
+`GET /api/bursts?limit=20`은 감지 시각이 늦은 순으로 돌려줍니다(기본 20, 1~100으로 보정). 인증과 페이지네이션은 없습니다.
 
 ## 속보 판정 규칙
 
@@ -147,18 +208,25 @@ flowchart LR
 
 ### 3. 헥사고날 코어
 
-- **선택**: 판정 규칙은 포트(`WindowStateStorePort`, `CooldownPort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다.
-- **얻은 것**: Redis 대신 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
-- **대가**: 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
+- **선택**: 판정 규칙과 요약 흐름은 포트(`WindowStateStorePort`, `CooldownPort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`, `BurstHistoryPort`, `EditBroadcastPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다. 요약 소비·폴백·재큐잉 규칙도 어댑터가 아니라 코어(`BurstSummaryService`)에 있어, Kafka 컨슈머는 역직렬화와 지표 기록만 합니다.
+- **얻은 것**: Redis 대신 테스트 소스의 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
+- **대가**: 방향 규칙을 지키려고 둘이 함께 쓰는 값(SSE 연결 목록, 토픽 이름, 지표)은 `adapter.sse`·`adapter.support` 공유 패키지에 두었습니다. 어댑터 계층 안에 "공유"라는 세 번째 갈래가 생긴 셈입니다. 또 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
 - **다음 단계**: 두 시계 차이가 문제가 되면 Redis `TIME`을 기준 시각으로 쓰는 방식과 비교합니다.
 
-### 4. 브라우저 전송은 SSE
+### 4. 이력은 PostgreSQL에 최선 노력으로 남긴다
+
+- **선택**: 속보 1건을 1행으로 저장하고, 쓰기 한 번을 짧은 트랜잭션 하나로 끝냅니다. 식별자는 DB 시퀀스가 아니라 코어가 만드는 UUID입니다. 쓰기 실패는 어댑터가 삼키고 `pelton.history.write.failures`로만 셉니다.
+- **얻은 것**: Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출은 1초 이상 걸립니다. 요약 시작과 완료를 서로 다른 트랜잭션으로 나눠 DB 커넥션을 LLM 호출 동안 잡지 않습니다. 이력 쓰기가 실패해도 쿨다운은 이미 소비되었으므로 예외를 전파하면 속보가 유실되는데, 삼키면 알림과 요약은 이어집니다. 갱신은 id 기준 단일 UPDATE라 Kafka 재전달과 수동 재시도에도 같은 결과입니다.
+- **대가**: 이력에 공백이 생길 수 있습니다(DB가 잠시 죽으면 그 사이 속보는 카드에는 나가도 행이 없습니다). 감지 쓰기와 요약 큐 발행은 원자적이지 않습니다. 정확히 맞추려면 아웃박스(같은 트랜잭션에 발행할 작업을 남기고 별도 릴레이가 Kafka로 보냄)가 필요하지만, 이번 범위에서는 제외했습니다.
+- **다음 단계**: 공백이 문제가 되면 쓰기 실패를 재시도 큐에 쌓거나 아웃박스를 도입합니다. 이력이 커지면 `detected_at` 기준 파티셔닝이나 보관 기간 정리를 검토합니다.
+
+### 5. 브라우저 전송은 SSE
 
 - **선택**: 서버에서 브라우저로 가는 단방향 푸시라 `SseEmitter`와 `EventSource`를 씁니다. 브라우저에서 서버로 가는 요청은 재시도 버튼 하나라 `POST /api/stream/burst/retry`로 충분합니다.
 - **얻은 것**: WebSocket 없이 단순하게 구현합니다. 서버는 `summary_status`로 `PROCESSING`/`FAILED`만 보내고, `(AI 대기 중)`·`(AI 요약)`·`(통계 요약)` 표시는 브라우저가 정합니다. 종료할 때 `@PreDestroy`에서 모든 Emitter를 `complete()`합니다.
 - **대가**: `Last-Event-ID`를 쓰지 않아, 재연결 사이에 놓친 이벤트는 다시 받지 않습니다.
 
-### 5. 누적 diff는 리비전 조회 + compare 한 번
+### 6. 누적 diff는 리비전 조회 + compare 한 번
 
 - **선택**: 편집 횟수만큼 diff를 부르지 않습니다. `action=query&prop=revisions`로 최근 리비전을 최대 50개 받은 뒤, 가장 오래된 리비전의 `parentid`부터 최신 `revid`까지 `action=compare`를 한 번 부릅니다. 둘이 같으면 compare를 생략하므로 MediaWiki 호출은 최대 2회입니다.
 - **얻은 것**: 편집이 많아도 호출 수가 늘지 않습니다.
@@ -279,6 +347,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 | `pelton.ingest.events` | Counter | `result` = `published` / `filtered` / `parse_failed` | 수집 이벤트를 발행·제외·파싱 실패로 구분 |
 | `pelton.ingest.publish.failures` | Counter | 없음 | 수집 Kafka 발행 콜백의 실패. `published`와 따로 셉니다 |
 | `pelton.ingest.sse.connections` | Counter | 없음 | SSE 연결마다 첫 이벤트를 받은 횟수 |
+| `pelton.history.write.failures` | Counter | `operation` = `record_detected` / `record_processing` / `record_summary` | 삼킨 이력 쓰기 실패 |
 | `pelton.consume.events` | Counter | `result` = `article` / `skipped` | 본문 편집을 코어까지 처리한 횟수와, 본문이 아니어서 건너뛴 횟수 |
 
 요약 성공률은 `ai` / (`ai` + `stats_empty` + `stats_exhausted` + `stats_publish_failed`)이고, 통계 폴백 비율은 1 − 성공률입니다. 수집 처리량은 두 시점의 `pelton.ingest.events{result=published}` 차이 ÷ 간격(초)입니다.
@@ -298,31 +367,39 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-14 main 코드 기준 `@Test` 메서드를 센 값입니다.
+아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(118개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
-| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계) | `InMemoryWindowStateAdapter`, `InMemoryCooldownAdapter`, 가변 `Clock`으로 Spring 없이 단위 테스트 | 14 |
-| `BurstSummaryKafkaConsumerTest` | 요약 성공(`ai`)과 소요·큐 대기, 빈 응답의 즉시 통계 폴백(`stats_empty`), 요약 불가 예외는 outcome 없음, 잘못된 JSON, 빈 페이로드, 소진 후 통계 폴백(`stats_exhausted`) | 가짜 포트와 `SimpleMeterRegistry`로 단위 테스트 | 7 |
-| `KafkaBurstTaskPublishAdapterTest` | 발행 실패 시 통계 폴백과 `stats_publish_failed` | 단위 테스트 | 1 |
+| `HexagonalArchitectureTest` | 코어는 `java.*`만 참조, 어댑터는 `config` 비참조, 인바운드와 아웃바운드 어댑터 상호 비참조, 인바운드 어댑터는 `core.service` 비참조 | ArchUnit, Docker 불필요 | 5 |
+| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계), 편집 전달, 감지 이력 기록, `burstId` 일치 | `InMemoryWindowStateAdapter`, `InMemoryCooldownAdapter`, 가변 `Clock`으로 Spring 없이 단위 테스트 | 19 |
+| `BurstSummaryServiceTest` | 큐 투입 실패 시 `FAILED`와 통계 폴백, AI·빈 요약 결과, 모델 실패 시 시도만 기록, 폴백 사유, `burstId` 없는 작업 | 가짜 포트로 단위 테스트 | 7 |
+| `BurstHistoryQueryServiceTest` | 조회 limit 보정 | 단위 테스트 | 3 |
+| `BurstSummaryKafkaConsumerTest` | 요약 성공(`ai`)과 소요·큐 대기, 빈 응답의 즉시 통계 폴백(`stats_empty`), 요약 불가 예외는 outcome 없음, 잘못된 JSON, 빈 페이로드, `burstId` 없는 옛 메시지, 소진 후 통계 폴백(`stats_exhausted`) | 가짜 포트와 `SimpleMeterRegistry`로 단위 테스트 | 8 |
+| `KafkaBurstTaskPublishAdapterTest` | 발행 실패 시 future 실패와 `stats_publish_failed`, 성공 시 지표 없음 | 단위 테스트 | 2 |
+| `ConsoleNotificationAdapterTest` | 쉼표가 든 제목과 레벨·`burstId` 전달, 빈 통계·빈 요약 처리 | Mockito로 단위 테스트 | 4 |
 | `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 `skipped`, 본문 편집은 `article`이고 코어를 한 번 부름 | 단위 테스트 | 3 |
 | `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기와 `published`·연결 수, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 `filtered`, JSON이 아니면 `parse_failed` | 단위 테스트 + JDK `HttpServer` 스텁 | 6 |
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
-| `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같음 | Spring 없이 단위 테스트 | 1 |
+| `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같고 `burstId`를 이어 씀 | Spring 없이 단위 테스트 | 1 |
+| `BurstHistoryControllerTest` | JSON 응답 형태, 기본 limit 20, 요청 limit 전달 | `MockMvc` standalone | 3 |
 | `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 11 |
 | `InMemoryCooldownAdapterTest` | 쿨다운이 `until == now`이면 다시 열림 | Spring 없이 단위 테스트 | 1 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때, `server_name` 읽기 | 단위 테스트 | 4 |
 | `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL, Lua 관찰의 5분 경계·사용자 수·null 편집자 병합·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 10 |
 | `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
-| `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 1 |
-| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT와 outcome 없음, 시도 2회(재시도 1회) 후 DLT·`stats_exhausted`·`ai`·`delivery.failures`, recentchange DLT 파티션 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 3 |
-| `PeltonApplicationTests` | 스프링 컨텍스트 로딩, `/actuator/metrics`의 요약 결과·소비 지표 | `@SpringBootTest(webEnvironment = RANDOM_PORT)`와 Testcontainers `@ServiceConnection`, 태그 `integration`. Docker가 있어야 통과 | 2 |
+| `BurstHistorySchemaIT` | Flyway 적용 후 인덱스, 상태·사유 CHECK 제약 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 4 |
+| `BurstHistoryJpaAdapterIT` | 저장, 시도 횟수, 요약 완료·폴백, 같은 호출 반복의 멱등성, 최근순과 limit, 쓰기 실패 삼킴과 지표, 없는 행 갱신 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 8 |
+| `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신, 이력 `COMPLETED` | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
+| `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT와 outcome 없음, 시도 2회(재시도 1회) 후 DLT·`stats_exhausted`·`ai`·`delivery.failures`와 이력 `FALLBACK`(시도 2회)·`COMPLETED`, recentchange DLT 파티션 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 3 |
+| `BurstHistoryFlowIT` | 편집 3건 처리 → 속보 판정 → 요약 큐 → 이력 `COMPLETED`까지 한 흐름 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
+| `PeltonApplicationTests` | 스프링 컨텍스트 로딩, `/actuator/metrics`의 요약 결과·소비 지표, `/api/bursts` 응답 | `@SpringBootTest(webEnvironment = RANDOM_PORT)`, 태그 `integration`. Docker가 있어야 통과 | 3 |
 
 아직 다루지 않는 범위:
 
 - 비차단 재시도, DLT 재처리 도구
-- 장애 주입
+- 장애 주입(이력 DB가 죽은 상태에서의 end-to-end 동작은 어댑터 단위의 삼킴만 확인)
 - 부하·처리량 측정
 
 ## 한계와 다음 단계
@@ -336,6 +413,8 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 - **위키 필터**: 수집 단계에서 `*.wikipedia.org`만 남깁니다(테스트 위키 제외).
 - **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
 - **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Actuator `metrics`도 인증 없이 열려 있습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
+- **이력 공백**: 이력 쓰기는 실패하면 삼키므로 DB 장애 구간의 속보는 카드에는 나가도 이력에 행이 없습니다. 감지 기록과 요약 큐 발행은 원자적이지 않습니다(아웃박스 미도입).
+- **이력 조회 범위**: `GET /api/bursts`는 최근순 목록만 있고 인증, 페이지네이션, 문서별 필터가 없습니다. 이력 보관 기간 정리도 없습니다.
 - **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
 
 **다음 단계 (2026-11 기준)**
@@ -360,11 +439,13 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | 프레임워크 | Spring Boot 4.1.2 (`spring-boot-starter-web` + `webflux`), Spring AI 2.0.1 (`spring-ai-starter-model-openai`) |
 | 메시징 | Apache Kafka 3.8.0 (KRaft 단일 노드, `docker-compose.yml`), Spring for Apache Kafka |
 | 상태 저장 | Redis 7 (ZSET 슬라이딩 윈도우, `StringRedisTemplate`) |
+| 이력 저장 | PostgreSQL 16, Spring Data JPA, Flyway 마이그레이션 |
 | 수집 | Spring WebClient SSE + Reactor `Retry.backoff` 재연결 |
 | 브라우저 전송 | Servlet `SseEmitter` |
 | 관측 | Spring Boot Actuator, Micrometer |
 | LLM | Groq OpenAI 호환 API, 기본 모델 `openai/gpt-oss-120b` (`GROQ_AI_MODEL`로 변경 가능) |
 | 프론트엔드 | 정적 `index.html`, HTML5 Canvas, Howler.js(Web Audio) |
+| 테스트 | JUnit 5, Mockito, Testcontainers(Kafka·Redis·PostgreSQL), ArchUnit |
 | 빌드 | Gradle Wrapper |
 
 ### 환경 변수
@@ -377,6 +458,9 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `NVIDIA_API_KEY` | `GROQ_API_KEY`가 없을 때 쓰는 NVIDIA NIM용 대체 키 | 선택 |
 | `GROQ_BASE_URL` | OpenAI 호환 엔드포인트 (기본 Groq) | 선택 |
 | `GROQ_AI_MODEL` | 요약 모델 이름 (기본 `openai/gpt-oss-120b`) | 선택 |
+| `PELTON_DB_PASSWORD` | PostgreSQL 비밀번호. 기본값이 없고, `docker compose`도 값이 없으면 기동을 거부 | 필수 |
+| `PELTON_DB_URL` | JDBC URL (기본 `jdbc:postgresql://localhost:5432/pelton`) | 선택 |
+| `PELTON_DB_USER` | DB 사용자 (기본 `pelton`) | 선택 |
 
 Kafka 주소(`localhost:9092`)는 `application.properties`에 있고, Redis는 Spring Boot 기본값(`localhost:6379`)을 씁니다. HTTP 포트는 Spring 기본값 8080을 씁니다.
 

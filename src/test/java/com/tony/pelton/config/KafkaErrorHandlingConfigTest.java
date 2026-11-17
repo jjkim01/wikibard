@@ -1,5 +1,6 @@
 package com.tony.pelton.config;
 
+import com.tony.pelton.adapter.support.KafkaTopics;
 import org.junit.jupiter.api.Test;
 import org.springframework.util.backoff.BackOffExecution;
 
@@ -9,7 +10,7 @@ class KafkaErrorHandlingConfigTest {
 
 	@Test
 	void retriesTheSummaryTopicOnceAfterTwoSeconds() {
-		BackOffExecution execution = KafkaErrorHandlingConfig.backOffFor(KafkaConfig.BURST_SUMMARY_TOPIC).start();
+		BackOffExecution execution = KafkaErrorHandlingConfig.backOffFor(KafkaTopics.BURST_SUMMARY_TOPIC).start();
 
 		assertEquals(2_000L, execution.nextBackOff());
 		assertEquals(BackOffExecution.STOP, execution.nextBackOff());
@@ -17,7 +18,7 @@ class KafkaErrorHandlingConfigTest {
 
 	@Test
 	void retriesRecentChangeTwiceWithExponentialBackoff() {
-		BackOffExecution execution = KafkaErrorHandlingConfig.backOffFor(KafkaConfig.WIKI_RECENTCHANGE_TOPIC).start();
+		BackOffExecution execution = KafkaErrorHandlingConfig.backOffFor(KafkaTopics.WIKI_RECENTCHANGE_TOPIC).start();
 
 		assertEquals(200L, execution.nextBackOff());
 		assertEquals(400L, execution.nextBackOff());

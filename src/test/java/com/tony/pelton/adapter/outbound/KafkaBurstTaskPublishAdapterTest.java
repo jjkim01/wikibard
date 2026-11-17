@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.outbound;
 
-import com.tony.pelton.config.KafkaConfig;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.NotificationPort;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -26,7 +26,7 @@ class KafkaBurstTaskPublishAdapterTest {
 	void recordsAPublishFailureAndFallsBackToStats() {
 		@SuppressWarnings("unchecked")
 		KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
-		when(kafkaTemplate.send(eq(KafkaConfig.BURST_SUMMARY_TOPIC), anyString(), anyString()))
+		when(kafkaTemplate.send(eq(KafkaTopics.BURST_SUMMARY_TOPIC), anyString(), anyString()))
 				.thenReturn(CompletableFuture.failedFuture(new RuntimeException("broker")));
 		NotificationPort notificationPort = mock(NotificationPort.class);
 		SimpleMeterRegistry registry = new SimpleMeterRegistry();

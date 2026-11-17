@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
-import com.tony.pelton.config.KafkaConfig;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
@@ -87,17 +87,17 @@ class KafkaDeadLetterIT {
 	@Test
 	void sendsAMalformedSummaryTaskStraightToTheDlt() throws Exception {
 		String key = "enwiki:Malformed-" + UUID.randomUUID();
-		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaConfig.BURST_SUMMARY_TOPIC);
+		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC);
 		double outcomeBefore = outcomeSum();
-		kafkaTemplate.send(KafkaConfig.BURST_SUMMARY_TOPIC, key, "not-json").get(10, TimeUnit.SECONDS);
+		kafkaTemplate.send(KafkaTopics.BURST_SUMMARY_TOPIC, key, "not-json").get(10, TimeUnit.SECONDS);
 
-		ConsumerRecord<String, String> dead = pollForKey(KafkaConfig.BURST_SUMMARY_DLT, key);
+		ConsumerRecord<String, String> dead = pollForKey(KafkaTopics.BURST_SUMMARY_DLT, key);
 		assertNotNull(dead);
 		String cause = headerText(dead, KafkaHeaders.DLT_EXCEPTION_CAUSE_FQCN);
 		assertNotNull(cause, headerText(dead, KafkaHeaders.DLT_EXCEPTION_FQCN));
 		assertTrue(cause.contains("tools.jackson"), cause);
 		verify(articleSummaryPort, never()).summarizeMeasured(any(), any(), anyLong(), any(), any());
-		awaitCount(PeltonMeters.KAFKA_DLT, KafkaConfig.BURST_SUMMARY_TOPIC, dltBefore + 1d);
+		awaitCount(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC, dltBefore + 1d);
 		assertEquals(0d, outcomeSum() - outcomeBefore);
 	}
 
@@ -109,17 +109,17 @@ class KafkaDeadLetterIT {
 				.thenThrow(new SummaryUnavailableException(new IllegalStateException("timeout")));
 		when(articleSummaryPort.summarizeMeasured(eq("enwiki"), eq(healthy), anyLong(), any(), any()))
 				.thenReturn(new ArticleSummaryResult("원인\n전말", 1200L));
-		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaConfig.BURST_SUMMARY_TOPIC);
+		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC);
 		double exhaustedBefore = outcome(PeltonMeters.STATS_EXHAUSTED);
 		double aiBefore = outcome(PeltonMeters.AI);
-		double failuresBefore = count(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaConfig.BURST_SUMMARY_TOPIC);
+		double failuresBefore = count(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaTopics.BURST_SUMMARY_TOPIC);
 
 		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis()));
 		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis()));
 
 		verify(articleSummaryPort, timeout(30_000).times(2))
 				.summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any());
-		ConsumerRecord<String, String> dead = pollForKey(KafkaConfig.BURST_SUMMARY_DLT, "enwiki:" + broken);
+		ConsumerRecord<String, String> dead = pollForKey(KafkaTopics.BURST_SUMMARY_DLT, "enwiki:" + broken);
 		assertNotNull(dead);
 		long originalOffset = headerLong(dead, KafkaHeaders.DLT_ORIGINAL_OFFSET);
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
@@ -127,25 +127,25 @@ class KafkaDeadLetterIT {
 		verify(articleSummaryPort, times(2)).summarizeMeasured(eq("enwiki"), eq(broken), anyLong(), any(), any());
 		verify(notificationPort, times(1)).updateSummary(eq("enwiki"), eq(broken), eq(STATS), eq(0L));
 		assertTrue(awaitCommittedOffset(originalOffset + 1L));
-		awaitCount(PeltonMeters.KAFKA_DLT, KafkaConfig.BURST_SUMMARY_TOPIC, dltBefore + 1d);
+		awaitCount(PeltonMeters.KAFKA_DLT, KafkaTopics.BURST_SUMMARY_TOPIC, dltBefore + 1d);
 		awaitOutcome(PeltonMeters.STATS_EXHAUSTED, exhaustedBefore + 1d);
 		awaitOutcome(PeltonMeters.AI, aiBefore + 1d);
-		awaitAtLeast(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaConfig.BURST_SUMMARY_TOPIC, failuresBefore + 2d);
+		awaitAtLeast(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaTopics.BURST_SUMMARY_TOPIC, failuresBefore + 2d);
 	}
 
 	@Test
 	void sendsAMalformedRecentChangeToItsDlt() throws Exception {
 		String key = "recent-" + UUID.randomUUID();
-		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaConfig.WIKI_RECENTCHANGE_TOPIC);
-		int partition = kafkaTemplate.send(KafkaConfig.WIKI_RECENTCHANGE_TOPIC, key, "not-json")
+		double dltBefore = count(PeltonMeters.KAFKA_DLT, KafkaTopics.WIKI_RECENTCHANGE_TOPIC);
+		int partition = kafkaTemplate.send(KafkaTopics.WIKI_RECENTCHANGE_TOPIC, key, "not-json")
 				.get(10, TimeUnit.SECONDS)
 				.getRecordMetadata()
 				.partition();
 
-		ConsumerRecord<String, String> dead = pollForKey(KafkaConfig.WIKI_RECENTCHANGE_DLT, key);
+		ConsumerRecord<String, String> dead = pollForKey(KafkaTopics.WIKI_RECENTCHANGE_DLT, key);
 		assertNotNull(dead);
 		assertTrue(dead.partition() == partition);
-		awaitCount(PeltonMeters.KAFKA_DLT, KafkaConfig.WIKI_RECENTCHANGE_TOPIC, dltBefore + 1d);
+		awaitCount(PeltonMeters.KAFKA_DLT, KafkaTopics.WIKI_RECENTCHANGE_TOPIC, dltBefore + 1d);
 	}
 
 	private ConsumerRecord<String, String> pollForKey(String topic, String key) {
@@ -166,7 +166,7 @@ class KafkaDeadLetterIT {
 
 	private boolean awaitCommittedOffset(long minimum) throws Exception {
 		long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-		TopicPartition partition = new TopicPartition(KafkaConfig.BURST_SUMMARY_TOPIC, 0);
+		TopicPartition partition = new TopicPartition(KafkaTopics.BURST_SUMMARY_TOPIC, 0);
 		try (AdminClient admin = AdminClient.create(kafkaAdmin.getConfigurationProperties())) {
 			while (System.nanoTime() < deadline) {
 				Map<TopicPartition, OffsetAndMetadata> offsets = admin

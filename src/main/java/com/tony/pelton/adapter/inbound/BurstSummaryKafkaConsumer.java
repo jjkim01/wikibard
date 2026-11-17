@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
-import com.tony.pelton.config.KafkaConfig;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
@@ -49,7 +49,7 @@ public class BurstSummaryKafkaConsumer {
 		PeltonMeters.register(meterRegistry);
 	}
 
-	@KafkaListener(topics = KafkaConfig.BURST_SUMMARY_TOPIC, groupId = "pelton-burst-summary-group", concurrency = "1")
+	@KafkaListener(topics = KafkaTopics.BURST_SUMMARY_TOPIC, groupId = "pelton-burst-summary-group", concurrency = "1")
 	public void consume(String payload) {
 		BurstTask task = objectMapper.readValue(payload, BurstTask.class);
 		if (task == null) {

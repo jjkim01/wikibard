@@ -1,8 +1,8 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.inbound.dto.WikimediaChangeDto;
-import com.tony.pelton.config.KafkaConfig;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,7 +170,7 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 			WikimediaChangeEvent event = data.toDomain();
 			String key = event.wiki() + ":" + event.title();
 			String value = objectMapper.writeValueAsString(event);
-			kafkaTemplate.send(KafkaConfig.WIKI_RECENTCHANGE_TOPIC, key, value)
+			kafkaTemplate.send(KafkaTopics.WIKI_RECENTCHANGE_TOPIC, key, value)
 					.whenComplete((result, ex) -> {
 						if (ex != null) {
 							PeltonMeters.ingestPublishFailure(meterRegistry);

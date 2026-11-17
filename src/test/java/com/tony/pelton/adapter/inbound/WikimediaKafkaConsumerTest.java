@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;

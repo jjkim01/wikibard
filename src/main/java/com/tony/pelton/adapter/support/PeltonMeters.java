@@ -1,4 +1,4 @@
-package com.tony.pelton.config;
+package com.tony.pelton.adapter.support;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -59,8 +59,8 @@ public final class PeltonMeters {
 	private static final List<String> CONSUME_RESULTS = List.of(ARTICLE, SKIPPED);
 
 	private static final List<String> TOPICS = List.of(
-			KafkaConfig.WIKI_RECENTCHANGE_TOPIC,
-			KafkaConfig.BURST_SUMMARY_TOPIC);
+			KafkaTopics.WIKI_RECENTCHANGE_TOPIC,
+			KafkaTopics.BURST_SUMMARY_TOPIC);
 
 	private PeltonMeters() {
 	}

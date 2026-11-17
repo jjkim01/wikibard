@@ -1,5 +1,6 @@
 package com.tony.pelton.config;
 
+import com.tony.pelton.adapter.support.PeltonMeters;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.context.annotation.Configuration;
 

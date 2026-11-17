@@ -1,6 +1,6 @@
 package com.tony.pelton.adapter.inbound;
 
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.NotificationPort;

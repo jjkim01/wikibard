@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.sun.net.httpserver.HttpServer;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;

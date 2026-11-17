@@ -2,6 +2,8 @@ package com.tony.pelton.config;
 
 import com.tony.pelton.adapter.inbound.BurstSummaryKafkaConsumer;
 import com.tony.pelton.adapter.inbound.InvalidKafkaPayloadException;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,14 +26,14 @@ public class KafkaErrorHandlingConfig {
 	private static final Logger log = LoggerFactory.getLogger(KafkaErrorHandlingConfig.class);
 
 	static BackOff backOffFor(String topic) {
-		if (KafkaConfig.BURST_SUMMARY_TOPIC.equals(topic)) {
+		if (KafkaTopics.BURST_SUMMARY_TOPIC.equals(topic)) {
 			ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(1);
 			backOff.setInitialInterval(2_000L);
 			backOff.setMultiplier(1.0);
 			backOff.setMaxInterval(2_000L);
 			return backOff;
 		}
-		if (KafkaConfig.WIKI_RECENTCHANGE_TOPIC.equals(topic)) {
+		if (KafkaTopics.WIKI_RECENTCHANGE_TOPIC.equals(topic)) {
 			ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(2);
 			backOff.setInitialInterval(200L);
 			backOff.setMultiplier(2.0);
@@ -53,7 +55,7 @@ public class KafkaErrorHandlingConfig {
 		ConsumerRecordRecoverer recoverer = (record, ex) -> {
 			deadLetter.accept(record, ex);
 			PeltonMeters.dlt(meterRegistry, record.topic());
-			if (KafkaConfig.BURST_SUMMARY_TOPIC.equals(record.topic()) && record.value() instanceof String payload) {
+			if (KafkaTopics.BURST_SUMMARY_TOPIC.equals(record.topic()) && record.value() instanceof String payload) {
 				burstSummaryKafkaConsumer.giveUp(payload);
 			}
 		};

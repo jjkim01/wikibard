@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.outbound;
 
-import com.tony.pelton.config.KafkaConfig;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
@@ -45,7 +45,7 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 	public void publish(BurstTask task) {
 		try {
 			String value = objectMapper.writeValueAsString(task);
-			kafkaTemplate.send(KafkaConfig.BURST_SUMMARY_TOPIC, task.wiki() + ":" + task.title(), value)
+			kafkaTemplate.send(KafkaTopics.BURST_SUMMARY_TOPIC, task.wiki() + ":" + task.title(), value)
 					.whenComplete((result, ex) -> {
 						if (ex != null) {
 							fail(task, ex);

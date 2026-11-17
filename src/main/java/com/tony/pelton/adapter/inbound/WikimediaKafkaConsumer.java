@@ -1,8 +1,8 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
-import com.tony.pelton.config.KafkaConfig;
-import com.tony.pelton.config.PeltonMeters;
+import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -35,7 +35,7 @@ public class WikimediaKafkaConsumer {
 		PeltonMeters.register(meterRegistry);
 	}
 
-	@KafkaListener(topics = KafkaConfig.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")
+	@KafkaListener(topics = KafkaTopics.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")
 	public void consume(String payload) {
 		WikimediaChangeEvent event = objectMapper.readValue(payload, WikimediaChangeEvent.class);
 		if (!isArticleChange(event)) {

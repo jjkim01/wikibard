@@ -1,4 +1,4 @@
-package com.tony.pelton.adapter.outbound.sse;
+package com.tony.pelton.adapter.sse;
 
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;

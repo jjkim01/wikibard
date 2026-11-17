@@ -1,6 +1,5 @@
 package com.tony.pelton.adapter.inbound;
 
-import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
 import com.tony.pelton.adapter.support.KafkaTopics;
 import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
@@ -17,19 +16,15 @@ public class WikimediaKafkaConsumer {
 
 	private final WikimediaStreamUseCase wikimediaStreamUseCase;
 
-	private final SoundscapeSseBroadcaster soundscapeSseBroadcaster;
-
 	private final ObjectMapper objectMapper;
 
 	private final MeterRegistry meterRegistry;
 
 	public WikimediaKafkaConsumer(
 			@Qualifier("wikimediaStreamUseCase") WikimediaStreamUseCase wikimediaStreamUseCase,
-			SoundscapeSseBroadcaster soundscapeSseBroadcaster,
 			ObjectMapper objectMapper,
 			MeterRegistry meterRegistry) {
 		this.wikimediaStreamUseCase = wikimediaStreamUseCase;
-		this.soundscapeSseBroadcaster = soundscapeSseBroadcaster;
 		this.objectMapper = objectMapper;
 		this.meterRegistry = meterRegistry;
 		PeltonMeters.register(meterRegistry);
@@ -42,7 +37,6 @@ public class WikimediaKafkaConsumer {
 			PeltonMeters.consume(meterRegistry, PeltonMeters.SKIPPED);
 			return;
 		}
-		soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user(), event.bot());
 		wikimediaStreamUseCase.process(event);
 		PeltonMeters.consume(meterRegistry, PeltonMeters.ARTICLE);
 	}

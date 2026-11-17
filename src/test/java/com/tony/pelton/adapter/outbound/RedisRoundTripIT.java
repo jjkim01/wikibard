@@ -55,6 +55,8 @@ class RedisRoundTripIT {
 				},
 				task -> {
 				},
+				event -> {
+				},
 				new MutableClock(Instant.parse("2026-11-14T00:00:00Z")));
 		service.process(edit("warmup-" + UUID.randomUUID(), "ann", false, "warmup"));
 		new RedisCooldownAdapter(redis).tryAcquire("wiki:burst:cooldown:warmup:" + UUID.randomUUID(), 0L, 300_000L);

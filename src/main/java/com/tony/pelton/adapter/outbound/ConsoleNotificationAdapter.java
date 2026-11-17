@@ -1,6 +1,6 @@
 package com.tony.pelton.adapter.outbound;
 
-import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
+import com.tony.pelton.adapter.sse.SoundscapeSseBroadcaster;
 import com.tony.pelton.core.port.out.NotificationPort;
 import org.springframework.stereotype.Component;
 

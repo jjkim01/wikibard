@@ -1,6 +1,5 @@
 package com.tony.pelton.adapter.inbound;
 
-import com.tony.pelton.adapter.outbound.sse.SoundscapeSseBroadcaster;
 import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -77,7 +76,6 @@ class WikimediaKafkaConsumerTest {
 		registry = new SimpleMeterRegistry();
 		return new WikimediaKafkaConsumer(
 				event -> calls.incrementAndGet(),
-				new SoundscapeSseBroadcaster(json),
 				json,
 				registry);
 	}

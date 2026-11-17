@@ -5,6 +5,7 @@ import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.CooldownPort;
+import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowCounts;
 import com.tony.pelton.core.port.out.WindowObservation;
@@ -35,6 +36,8 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final BurstTaskPublishPort burstTaskPublishPort;
 
+	private final EditBroadcastPort editBroadcastPort;
+
 	private final Clock clock;
 
 	public WikimediaStreamService(
@@ -42,16 +45,19 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
 			BurstTaskPublishPort burstTaskPublishPort,
+			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.cooldownPort = cooldownPort;
 		this.notificationPort = notificationPort;
 		this.burstTaskPublishPort = burstTaskPublishPort;
+		this.editBroadcastPort = editBroadcastPort;
 		this.clock = clock;
 	}
 
 	@Override
 	public void process(WikimediaChangeEvent event) {
+		editBroadcastPort.broadcast(event);
 		if (event.wiki() == null || event.title() == null) {
 			return;
 		}

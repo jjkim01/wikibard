@@ -28,12 +28,25 @@ class WikimediaStreamServiceTest {
 
 	private MutableClock clock;
 
+	private final List<WikimediaChangeEvent> broadcasts = new ArrayList<>();
+
 	@BeforeEach
 	void setUp() {
 		notifications = new RecordingNotificationPort();
 		clock = new MutableClock(START);
 		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, task -> {
-		}, clock);
+		}, broadcasts::add, clock);
+	}
+
+	@Test
+	void broadcastsEveryProcessedEditToTheLiveView() {
+		WikimediaChangeEvent first = edit("enwiki", "Pelton", "editor-a", false, "edit-1");
+		WikimediaChangeEvent second = edit("enwiki", "Pelton", "editor-b", false, "edit-2");
+
+		service.process(first);
+		service.process(second);
+
+		assertEquals(List.of(first, second), broadcasts);
 	}
 
 	@Test
@@ -185,6 +198,8 @@ class WikimediaStreamServiceTest {
 				new InMemoryCooldownAdapter(),
 				recording,
 				tasks::add,
+				event -> {
+				},
 				Clock.systemUTC());
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
@@ -225,6 +240,8 @@ class WikimediaStreamServiceTest {
 				new InMemoryCooldownAdapter(),
 				recording,
 				tasks::add,
+				event -> {
+				},
 				Clock.systemUTC());
 
 		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));

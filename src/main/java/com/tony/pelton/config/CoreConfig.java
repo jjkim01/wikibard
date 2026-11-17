@@ -3,6 +3,7 @@ package com.tony.pelton.config;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.CooldownPort;
+import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 import com.tony.pelton.core.service.WikimediaStreamService;
@@ -20,8 +21,9 @@ public class CoreConfig {
 			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
 			BurstTaskPublishPort burstTaskPublishPort,
+			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
-		return new WikimediaStreamService(windowStateStorePort, cooldownPort, notificationPort, burstTaskPublishPort, clock);
+		return new WikimediaStreamService(windowStateStorePort, cooldownPort, notificationPort, burstTaskPublishPort, editBroadcastPort, clock);
 	}
 
 }

@@ -215,9 +215,9 @@ flowchart LR
 
 ### 4. 이력은 PostgreSQL에 최선 노력으로 남긴다
 
-- **선택**: 속보 1건을 1행으로 저장하고, 쓰기 한 번을 짧은 트랜잭션 하나로 끝냅니다. 식별자는 DB 시퀀스가 아니라 코어가 만드는 UUID입니다. 쓰기 실패는 어댑터가 삼키고 `pelton.history.write.failures`로만 셉니다.
+- **선택**: 속보 1건을 1행으로 저장하고, 쓰기 한 번을 짧은 트랜잭션 하나로 끝냅니다. 식별자는 DB 시퀀스가 아니라 코어가 만드는 UUID입니다. 쓰기 실패는 어댑터가 삼키고 `pelton.history.write.failures`로만 셉니다. 풀의 연결 대기 시간은 기본 30초에서 1초로 줄였습니다.
 - **얻은 것**: Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출은 1초 이상 걸립니다. 요약 시작과 완료를 서로 다른 트랜잭션으로 나눠 DB 커넥션을 LLM 호출 동안 잡지 않습니다. 이력 쓰기가 실패해도 쿨다운은 이미 소비되었으므로 예외를 전파하면 속보가 유실되는데, 삼키면 알림과 요약은 이어집니다. 갱신은 id 기준 단일 UPDATE라 Kafka 재전달과 수동 재시도에도 같은 결과입니다.
-- **대가**: 이력에 공백이 생길 수 있습니다(DB가 잠시 죽으면 그 사이 속보는 카드에는 나가도 행이 없습니다). 감지 쓰기와 요약 큐 발행은 원자적이지 않습니다. 정확히 맞추려면 아웃박스(같은 트랜잭션에 발행할 작업을 남기고 별도 릴레이가 Kafka로 보냄)가 필요하지만, 이번 범위에서는 제외했습니다.
+- **대가**: 연결 대기를 1초로 줄였으므로 순간적인 연결 부족에도 쓰기가 실패해 이력이 빠질 수 있고, DB가 죽어 있는 동안에는 쓰기마다 최대 1초를 씁니다(회로 차단기 없음). 이력에 공백이 생길 수 있습니다(DB가 잠시 죽으면 그 사이 속보는 카드에는 나가도 행이 없습니다). 감지 쓰기와 요약 큐 발행은 원자적이지 않습니다. 정확히 맞추려면 아웃박스(같은 트랜잭션에 발행할 작업을 남기고 별도 릴레이가 Kafka로 보냄)가 필요하지만, 이번 범위에서는 제외했습니다.
 - **다음 단계**: 공백이 문제가 되면 쓰기 실패를 재시도 큐에 쌓거나 아웃박스를 도입합니다. 이력이 커지면 `detected_at` 기준 파티셔닝이나 보관 기간 정리를 검토합니다.
 
 ### 5. 브라우저 전송은 SSE
@@ -367,7 +367,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(119개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
+아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(120개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
@@ -391,15 +391,32 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstHistorySchemaIT` | Flyway 적용 후 인덱스, 상태·사유 CHECK 제약 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 4 |
 | `BurstHistoryJpaAdapterIT` | 저장, 시도 횟수, 요약 완료·폴백, 같은 호출 반복의 멱등성, 최근순과 limit, 쓰기 실패 삼킴과 지표, 없는 행 갱신 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 8 |
+| `BurstHistoryOutageIT` | DB를 중지한 뒤 이력 쓰기가 5초 안에 끝나고 실패를 삼키며 지표를 올림(연결 대기 30초로 되돌리면 실패) | 전용 PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `BurstSummaryKafkaRoundTripIT` | 요약 작업 발행 후 `PROCESSING`과 카드 갱신, 이력 `COMPLETED` | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT와 outcome 없음, 시도 2회(재시도 1회) 후 DLT·`stats_exhausted`·`ai`·`delivery.failures`와 이력 `FALLBACK`(시도 2회)·`COMPLETED`, recentchange DLT 파티션 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 3 |
 | `BurstHistoryFlowIT` | 편집 3건 처리 → 속보 판정 → 요약 큐 → 이력 `COMPLETED`까지 한 흐름 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `PeltonApplicationTests` | 스프링 컨텍스트 로딩, `/actuator/metrics`의 요약 결과·소비 지표, `/api/bursts` 응답 | `@SpringBootTest(webEnvironment = RANDOM_PORT)`, 태그 `integration`. Docker가 있어야 통과 | 3 |
 
+### 수동 E2E 검증
+
+자동 테스트와 별도로 실제 Wikimedia 스트림, 로컬 Kafka·Redis·PostgreSQL, Groq 키로 앱을 띄워 확인했습니다(2026-11-17, 로컬 macOS, 각 약 8분). 자동화된 합격 기준이 있는 인수 테스트가 아니라 개발자가 직접 한 실행 검증입니다.
+
+| 확인한 것 | 결과 |
+| :--- | :--- |
+| 기동 시 Flyway `V1` 적용과 헬스 | 통과 (약 5초) |
+| 실제 스트림 수집·소비 | 수집 약 5천 건, 파싱·발행 실패 0 |
+| 속보가 DB에 쌓임 | 통과. 감지와 요약 결과가 한 행에 이어지고, SSE `burstId`와 DB `id`가 일치 |
+| AI 요약 경로 | 통과. `COMPLETED/AI`, 요약 소요 2.4–3.0s가 `[BURST-PERF]`와 일치 |
+| 수동 재시도 | 통과. `burstId`가 있으면 같은 행의 시도 횟수가 오르고, 없으면 DB 불변 |
+| DB 중지 중 재시도 | 요약은 기준선 2.5s보다 약 0.9s 늦은 3.4s에 나감. 이력 실패는 지표로만 집계되고 복구 후 정상 |
+| 종료 | SIGTERM로 정상 종료. 한 번은 3초, 한 번은 19초(원인 미조사) |
+
+연결 대기를 줄이기 전에는 같은 상황에서 요약이 31초 늦게 나갔습니다(Hikari 기본 30초). 이 관찰이 연결 대기 1초 설정과 `BurstHistoryOutageIT`의 근거입니다.
+
 아직 다루지 않는 범위:
 
 - 비차단 재시도, DLT 재처리 도구
-- 장애 주입(이력 DB가 죽은 상태에서의 end-to-end 동작은 어댑터 단위의 삼킴만 확인)
+- 이력 DB 장애의 자동 end-to-end 검증(어댑터 단위 테스트와 아래 수동 검증으로만 확인)
 - 부하·처리량 측정
 
 ## 한계와 다음 단계
@@ -413,7 +430,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 - **위키 필터**: 수집 단계에서 `*.wikipedia.org`만 남깁니다(테스트 위키 제외).
 - **글로벌 판정**: 언어판마다 제목이 다르면(예: 번역된 표기) 같은 주제로 묶이지 않습니다.
 - **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Actuator `metrics`도 인증 없이 열려 있습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
-- **이력 공백**: 이력 쓰기는 실패하면 삼키므로 DB 장애 구간의 속보는 카드에는 나가도 이력에 행이 없습니다. 감지 기록과 요약 큐 발행은 원자적이지 않습니다(아웃박스 미도입).
+- **이력 공백**: 이력 쓰기는 실패하면 삼키므로(쓰기당 최대 1초) DB 장애 구간의 속보는 카드에는 나가도 이력에 행이 없습니다. 감지 기록과 요약 큐 발행은 원자적이지 않습니다(아웃박스 미도입).
 - **이력 조회 범위**: `GET /api/bursts`는 최근순 목록만 있고 인증, 페이지네이션, 문서별 필터가 없습니다. 이력 보관 기간 정리도 없습니다.
 - **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
 

@@ -5,6 +5,7 @@ import com.tony.pelton.core.service.WikimediaStreamService;
 import com.tony.pelton.support.CountingStringRedisTemplate;
 import com.tony.pelton.support.MutableClock;
 import com.tony.pelton.support.NoopNotificationPort;
+import com.tony.pelton.support.RecordingBurstHistoryPort;
 import com.tony.pelton.support.RecordingBurstSummaryUseCase;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,6 +55,7 @@ class RedisRoundTripIT {
 				new RedisWindowStateAdapter(redis),
 				new RedisCooldownAdapter(redis),
 				new NoopNotificationPort(),
+				new RecordingBurstHistoryPort(),
 				new RecordingBurstSummaryUseCase(),
 				event -> {
 				},

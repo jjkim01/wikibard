@@ -1,13 +1,16 @@
 package com.tony.pelton.core.service;
 
 import com.tony.pelton.core.model.BurstAlert;
+import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.model.SummaryStatus;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.support.InMemoryCooldownAdapter;
 import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.MutableClock;
+import com.tony.pelton.support.RecordingBurstHistoryPort;
 import com.tony.pelton.support.RecordingBurstSummaryUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,11 +37,13 @@ class WikimediaStreamServiceTest {
 
 	private final List<WikimediaChangeEvent> broadcasts = new ArrayList<>();
 
+	private final RecordingBurstHistoryPort history = new RecordingBurstHistoryPort();
+
 	@BeforeEach
 	void setUp() {
 		notifications = new RecordingNotificationPort();
 		clock = new MutableClock(START);
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, new RecordingBurstSummaryUseCase(), broadcasts::add, clock);
+		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, new RecordingBurstSummaryUseCase(), broadcasts::add, clock);
 	}
 
 	@Test
@@ -56,7 +61,7 @@ class WikimediaStreamServiceTest {
 	void tiesTheAlertAndTheSummaryTaskToTheSameBurstId() {
 		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
 		WikimediaStreamService identifying = new WikimediaStreamService(
-				new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, summaryUseCase,
+				new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, summaryUseCase,
 				event -> {
 				}, clock);
 
@@ -66,6 +71,46 @@ class WikimediaStreamServiceTest {
 
 		assertNotNull(summaryUseCase.enqueued().get(0).burstId());
 		assertEquals(notifications.alerts.get(0).burstId(), summaryUseCase.enqueued().get(0).burstId());
+	}
+
+	@Test
+	void recordsADetectedBurstAsPendingBeforeItIsAnnounced() {
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", true, "en-2"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(1, history.detected().size());
+		BurstHistory recorded = history.detected().get(0);
+		assertEquals(notifications.alerts.get(0).burstId(), recorded.id());
+		assertEquals("enwiki", recorded.wiki());
+		assertEquals("Pelton", recorded.title());
+		assertEquals(BurstLevel.LOCAL, recorded.level());
+		assertEquals(3L, recorded.editCount());
+		assertEquals(2L, recorded.humanEditCount());
+		assertEquals(2L, recorded.uniqueEditorCount());
+		assertEquals(1L, recorded.activeWikiCount());
+		assertEquals(SummaryStatus.PENDING, recorded.summaryStatus());
+		assertEquals(0, recorded.summaryAttempts());
+		assertEquals(START, recorded.detectedAt());
+	}
+
+	@Test
+	void recordsNothingBelowTheThreshold() {
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+
+		assertTrue(history.detected().isEmpty());
+	}
+
+	@Test
+	void recordsAGlobalBurstWithItsLanguageCount() {
+		service.process(edit("frwiki", "Pelton", "editor-fr", false, "fr-1"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(BurstLevel.GLOBAL, history.detected().get(0).level());
+		assertEquals(2L, history.detected().get(0).activeWikiCount());
 	}
 
 	@Test
@@ -221,6 +266,7 @@ class WikimediaStreamServiceTest {
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
+				history,
 				summaryUseCase,
 				event -> {
 				},
@@ -264,6 +310,7 @@ class WikimediaStreamServiceTest {
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
+				history,
 				summaryUseCase,
 				event -> {
 				},

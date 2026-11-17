@@ -1,11 +1,13 @@
 package com.tony.pelton.core.service;
 
 import com.tony.pelton.core.model.BurstAlert;
+import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.NotificationPort;
@@ -14,6 +16,7 @@ import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
 
 /**
@@ -37,6 +40,8 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final NotificationPort notificationPort;
 
+	private final BurstHistoryPort burstHistoryPort;
+
 	private final BurstSummaryUseCase burstSummaryUseCase;
 
 	private final EditBroadcastPort editBroadcastPort;
@@ -47,12 +52,14 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
+			BurstHistoryPort burstHistoryPort,
 			BurstSummaryUseCase burstSummaryUseCase,
 			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.cooldownPort = cooldownPort;
 		this.notificationPort = notificationPort;
+		this.burstHistoryPort = burstHistoryPort;
 		this.burstSummaryUseCase = burstSummaryUseCase;
 		this.editBroadcastPort = editBroadcastPort;
 		this.clock = clock;
@@ -105,6 +112,9 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 				.formatted(prefixOf(level), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 		long triggeredAt = clock.millis();
 		UUID burstId = UUID.randomUUID();
+		burstHistoryPort.recordDetected(BurstHistory.detected(
+				burstId, event.wiki(), event.title(), level, count, userCount, uniqueUsers, activeWikis,
+				Instant.ofEpochMilli(triggeredAt)));
 		notificationPort.sendBurst(new BurstAlert(burstId, event.wiki(), event.title(), level, message, stats));
 		burstSummaryUseCase.enqueue(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt, burstId));
 	}

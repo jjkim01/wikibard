@@ -40,6 +40,18 @@ class SpringAiSummaryAdapterTest {
 	}
 
 	@Test
+	void sendsOnlyTheRepositoryUrlWhenNoContactIsConfigured() {
+		assertEquals(SpringAiSummaryAdapter.DEFAULT_USER_AGENT, SpringAiSummaryAdapter.userAgentOf(null));
+		assertEquals(SpringAiSummaryAdapter.DEFAULT_USER_AGENT, SpringAiSummaryAdapter.userAgentOf("  "));
+	}
+
+	@Test
+	void appendsTheConfiguredContactToTheUserAgent() {
+		assertEquals("Pelton/1.0 (+https://github.com/jjkim01/pelton; contact: ops@example.org)",
+				SpringAiSummaryAdapter.userAgentOf(" ops@example.org "));
+	}
+
+	@Test
 	void readsLatestRevisionAndParentOfTheOldest() {
 		String body = """
 				{"query":{"pages":[{"revisions":[
@@ -107,14 +119,15 @@ class SpringAiSummaryAdapterTest {
 		});
 		server.start();
 		try {
+			String expectedUserAgent = SpringAiSummaryAdapter.userAgentOf("ops@example.org");
 			SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(null, "test-key", WebClient.builder()
-					.defaultHeader("User-Agent", SpringAiSummaryAdapter.USER_AGENT)
+					.defaultHeader("User-Agent", expectedUserAgent)
 					.build());
 			int port = server.getAddress().getPort();
 			SpringAiSummaryAdapter.RevisionWindow window = adapter.fetchFrom(
 					"http://127.0.0.1:" + port, "Pelton", 3);
 
-			assertEquals(SpringAiSummaryAdapter.USER_AGENT, userAgent.get());
+			assertEquals(expectedUserAgent, userAgent.get());
 			assertTrue(revisionQuery.get().contains("rvlimit=3"));
 			assertTrue(compareQuery.get().contains("fromrev=4"));
 			assertTrue(compareQuery.get().contains("torev=30"));

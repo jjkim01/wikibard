@@ -38,7 +38,7 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 
 	private static final Logger log = LoggerFactory.getLogger(SpringAiSummaryAdapter.class);
 
-	static final String USER_AGENT = "Pelton/1.0 (contact: jjkim01@users.noreply.github.com)";
+	static final String DEFAULT_USER_AGENT = "Pelton/1.0 (+https://github.com/jjkim01/pelton)";
 
 	static final String SYSTEM_PROMPT = "당신은 실시간 글로벌 속보 브리핑 데스크입니다. 주어진 위키백과 문서 제목, 최근 5분간 발생한 N회의 편집 코멘트 흐름, 그리고 첫 수정 대비 최종 누적 본문 변경점(Diff)을 종합 분석하세요. 지금 왜 전 세계 편집자들의 집중 수정이 일어났는지 그 핵심 원인과 전말을 담백한 한국어 2줄(줄바꿈 1회)로 요약하세요. 불필요한 서두나 결론은 생략하고 사실만 전달하세요.";
 
@@ -61,8 +61,9 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 	@Autowired
 	public SpringAiSummaryAdapter(
 			ObjectProvider<ChatClient.Builder> chatClientBuilder,
-			@Value("${spring.ai.openai.api-key:}") String apiKey) {
-		this(clientOf(chatClientBuilder), apiKey, defaultClient());
+			@Value("${spring.ai.openai.api-key:}") String apiKey,
+			@Value("${pelton.contact:}") String contact) {
+		this(clientOf(chatClientBuilder), apiKey, defaultClient(userAgentOf(contact)));
 	}
 
 	SpringAiSummaryAdapter(ChatClient chatClient, String apiKey, WebClient webClient) {
@@ -359,9 +360,16 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 		return builder == null ? null : builder.build();
 	}
 
-	private static WebClient defaultClient() {
+	static String userAgentOf(String contact) {
+		if (contact == null || contact.isBlank()) {
+			return DEFAULT_USER_AGENT;
+		}
+		return "Pelton/1.0 (+https://github.com/jjkim01/pelton; contact: " + contact.strip() + ")";
+	}
+
+	private static WebClient defaultClient(String userAgent) {
 		return WebClient.builder()
-				.defaultHeader(HttpHeaders.USER_AGENT, USER_AGENT)
+				.defaultHeader(HttpHeaders.USER_AGENT, userAgent)
 				.codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
 				.build();
 	}

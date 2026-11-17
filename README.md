@@ -367,7 +367,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(118개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
+아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(120개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
@@ -383,7 +383,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
 | `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같고 `burstId`를 이어 씀 | Spring 없이 단위 테스트 | 1 |
 | `BurstHistoryControllerTest` | JSON 응답 형태, 기본 limit 20, 요청 limit 전달 | `MockMvc` standalone | 3 |
-| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 11 |
+| `SpringAiSummaryAdapterTest` | 리비전 파싱, 추가 줄 500자 자르기, `rvlimit` 상한 50, User-Agent 조립과 전달, compare 범위, 모델 호출 실패 시 `SummaryUnavailableException`, 재료 수집 예외는 빈 결과 | 단위 테스트 + JDK `HttpServer` 스텁 | 13 |
 | `InMemoryCooldownAdapterTest` | 쿨다운이 `until == now`이면 다시 열림 | Spring 없이 단위 테스트 | 1 |
 | `WikimediaChangeDtoTest` | `bot`이 `null`/없음/`true`일 때, `server_name` 읽기 | 단위 테스트 | 4 |
 | `RedisWindowStateAdapterIT` | ZSET 기록, 같은 멤버 갱신, 창 밖 score 삭제, 키 TTL, Lua 관찰의 5분 경계·사용자 수·null 편집자 병합·인메모리와 동등·동시 관찰 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 10 |
@@ -458,6 +458,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `NVIDIA_API_KEY` | `GROQ_API_KEY`가 없을 때 쓰는 NVIDIA NIM용 대체 키 | 선택 |
 | `GROQ_BASE_URL` | OpenAI 호환 엔드포인트 (기본 Groq) | 선택 |
 | `GROQ_AI_MODEL` | 요약 모델 이름 (기본 `openai/gpt-oss-120b`) | 선택 |
+| `PELTON_CONTACT` | MediaWiki API 호출의 User-Agent에 붙일 연락처(이메일 또는 URL). 없으면 저장소 주소만 보냄 | 선택 |
 | `PELTON_DB_PASSWORD` | PostgreSQL 비밀번호. 기본값이 없고, `docker compose`도 값이 없으면 기동을 거부 | 필수 |
 | `PELTON_DB_URL` | JDBC URL (기본 `jdbc:postgresql://localhost:5432/pelton`) | 선택 |
 | `PELTON_DB_USER` | DB 사용자 (기본 `pelton`) | 선택 |

@@ -4,7 +4,6 @@ import com.tony.pelton.adapter.support.KafkaTopics;
 import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
@@ -21,7 +20,7 @@ public class WikimediaKafkaConsumer {
 	private final MeterRegistry meterRegistry;
 
 	public WikimediaKafkaConsumer(
-			@Qualifier("wikimediaStreamUseCase") WikimediaStreamUseCase wikimediaStreamUseCase,
+			WikimediaStreamUseCase wikimediaStreamUseCase,
 			ObjectMapper objectMapper,
 			MeterRegistry meterRegistry) {
 		this.wikimediaStreamUseCase = wikimediaStreamUseCase;

@@ -15,7 +15,6 @@ import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
@@ -43,7 +42,6 @@ class BurstHistoryFlowIT {
 	private ArticleSummaryPort articleSummaryPort;
 
 	@Autowired
-	@Qualifier("wikimediaStreamUseCase")
 	private WikimediaStreamUseCase wikimediaStreamUseCase;
 
 	@Autowired

@@ -37,7 +37,7 @@ public class CoreConfig {
 		return new BurstHistoryQueryService(burstHistoryPort);
 	}
 
-	@Bean(name = "wikimediaStreamUseCase")
+	@Bean
 	public WikimediaStreamUseCase wikimediaStreamUseCase(
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,

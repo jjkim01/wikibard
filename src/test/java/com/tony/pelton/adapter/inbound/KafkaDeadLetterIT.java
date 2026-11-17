@@ -115,8 +115,8 @@ class KafkaDeadLetterIT {
 		double aiBefore = outcome(PeltonMeters.AI);
 		double failuresBefore = count(PeltonMeters.KAFKA_DELIVERY_FAILURES, KafkaTopics.BURST_SUMMARY_TOPIC);
 
-		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis()));
-		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis()));
+		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis(), null));
+		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis(), null));
 
 		verify(articleSummaryPort, timeout(30_000).times(2))
 				.summarize(eq("enwiki"), eq(broken), anyLong());

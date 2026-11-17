@@ -53,7 +53,8 @@ class BurstSummaryKafkaRoundTripIT {
 				"Pelton",
 				3L,
 				"최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1",
-				clock.millis()));
+				clock.millis(),
+				null));
 
 		verify(notificationPort, timeout(30_000)).updateStatus("enwiki", "Pelton", "PROCESSING");
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq("Pelton"), eq("원인\n전말"), anyLong());

@@ -55,6 +55,19 @@ class BurstSummaryKafkaConsumerTest {
 	}
 
 	@Test
+	void readsATaskQueuedBeforeBurstIdsExisted() {
+		List<String> updates = new ArrayList<>();
+		BurstSummaryKafkaConsumer consumer = consumer(
+				(wiki, title, editCount) -> new ArticleSummaryResult("원인\n전말", 5L),
+				(wiki, title, summary, elapsedMs) -> updates.add(summary),
+				new ArrayList<>());
+
+		consumer.consume("{\"wiki\":\"enwiki\",\"title\":\"Pelton\",\"editCount\":3,\"stats\":\"통계\",\"triggeredAt\":1700000000000}");
+
+		assertEquals(List.of("원인\n전말"), updates);
+	}
+
+	@Test
 	void fallsBackToStatsImmediatelyWhenTheModelReturnsNothing() throws Exception {
 		List<String> updates = new ArrayList<>();
 		List<Integer> calls = new ArrayList<>();
@@ -187,7 +200,7 @@ class BurstSummaryKafkaConsumerTest {
 	}
 
 	private static BurstTask task() {
-		return new BurstTask("enwiki", "Pelton", 3, "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", 1_700_000_000_000L);
+		return new BurstTask("enwiki", "Pelton", 3, "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", 1_700_000_000_000L, null);
 	}
 
 	@FunctionalInterface

@@ -21,7 +21,7 @@ public class ConsoleNotificationAdapter implements NotificationPort {
 		System.out.println(alert.message());
 		String stats = alert.stats() == null || alert.stats().isBlank() ? null : alert.stats().strip();
 		soundscapeSseBroadcaster.broadcastBurst(
-				alert.level().name().toLowerCase(Locale.ROOT), alert.title(), alert.wiki(), alert.message(), stats);
+				alert.burstId(), alert.level().name().toLowerCase(Locale.ROOT), alert.title(), alert.wiki(), alert.message(), stats);
 	}
 
 	@Override

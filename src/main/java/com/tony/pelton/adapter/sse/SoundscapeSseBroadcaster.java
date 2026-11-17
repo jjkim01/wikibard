@@ -9,6 +9,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -53,8 +54,8 @@ public class SoundscapeSseBroadcaster {
 		send("edit", new EditPayload(wiki, title, user, bot));
 	}
 
-	public void broadcastBurst(String level, String title, String wiki, String message, String summary) {
-		send("burst", new BurstPayload(level, title, wiki, message, summary));
+	public void broadcastBurst(UUID burstId, String level, String title, String wiki, String message, String summary) {
+		send("burst", new BurstPayload(burstId, level, title, wiki, message, summary));
 	}
 
 	public void broadcastSummary(String wiki, String title, String summary, long elapsedMs) {
@@ -99,7 +100,7 @@ public class SoundscapeSseBroadcaster {
 	private record EditPayload(String wiki, String title, String user, boolean bot) {
 	}
 
-	private record BurstPayload(String level, String title, String wiki, String message, String summary) {
+	private record BurstPayload(UUID burstId, String level, String title, String wiki, String message, String summary) {
 	}
 
 	private record SummaryPayload(String wiki, String title, String summary, long elapsedMs) {

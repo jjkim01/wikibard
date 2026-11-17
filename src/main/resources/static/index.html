@@ -881,7 +881,7 @@
 			return fromStats ? Number(fromStats[1]) : 0;
 		}
 
-		function addSignal(kind, wiki, title, note, editCount) {
+		function addSignal(kind, wiki, title, note, editCount, burstId) {
 			clearEmpty(signals);
 			const item = document.createElement("li");
 			item.className = kind + " fresh";
@@ -889,6 +889,7 @@
 			item.dataset.title = title || "";
 			item.dataset.stats = note || "";
 			item.dataset.editCount = String(editCount || 0);
+			item.dataset.burstId = burstId || "";
 			item.dataset.state = "QUEUED";
 			const eyebrow = document.createElement("p");
 			eyebrow.className = "eyebrow";
@@ -964,7 +965,8 @@
 					wiki: card.dataset.wiki || "",
 					title: card.dataset.title || (heading ? heading.textContent : ""),
 					editCount: Number(card.dataset.editCount || 0),
-					stats: card.dataset.stats || ""
+					stats: card.dataset.stats || "",
+					burstId: card.dataset.burstId || null
 				})
 			}).catch(() => {
 				badge.textContent = "(발행 실패)";
@@ -1044,7 +1046,7 @@
 			const global = data.level === "global";
 			const kind = global ? "global" : "local";
 			addFeedItem(kind, data.wiki, data.title, global ? "여러 언어" : "한 언어", false);
-			addSignal(kind, data.wiki, data.title, watchNote(data), editCountOf(data));
+			addSignal(kind, data.wiki, data.title, watchNote(data), editCountOf(data), data.burstId);
 			showPulse(kind);
 			if (global) {
 				engine.playGlobalBurst();

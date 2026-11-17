@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WikimediaStreamServiceTest {
@@ -49,6 +50,22 @@ class WikimediaStreamServiceTest {
 		service.process(second);
 
 		assertEquals(List.of(first, second), broadcasts);
+	}
+
+	@Test
+	void tiesTheAlertAndTheSummaryTaskToTheSameBurstId() {
+		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
+		WikimediaStreamService identifying = new WikimediaStreamService(
+				new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, summaryUseCase,
+				event -> {
+				}, clock);
+
+		identifying.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		identifying.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		identifying.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertNotNull(summaryUseCase.enqueued().get(0).burstId());
+		assertEquals(notifications.alerts.get(0).burstId(), summaryUseCase.enqueued().get(0).burstId());
 	}
 
 	@Test

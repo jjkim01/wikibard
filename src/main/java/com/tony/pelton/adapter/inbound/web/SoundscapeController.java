@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Clock;
+import java.util.UUID;
 
 @RestController
 public class SoundscapeController {
@@ -43,11 +44,12 @@ public class SoundscapeController {
 				request.title(),
 				request.editCount(),
 				request.stats(),
-				clock.millis()));
+				clock.millis(),
+				request.burstId()));
 		return ResponseEntity.ok().build();
 	}
 
-	public record BurstRetryRequest(String wiki, String title, long editCount, String stats) {
+	public record BurstRetryRequest(String wiki, String title, long editCount, String stats, UUID burstId) {
 	}
 
 }

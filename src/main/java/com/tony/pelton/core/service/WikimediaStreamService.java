@@ -14,6 +14,7 @@ import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 
 import java.time.Clock;
+import java.util.UUID;
 
 /**
  * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
@@ -103,8 +104,9 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
 				.formatted(prefixOf(level), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 		long triggeredAt = clock.millis();
-		notificationPort.sendBurst(new BurstAlert(event.wiki(), event.title(), level, message, stats));
-		burstSummaryUseCase.enqueue(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt));
+		UUID burstId = UUID.randomUUID();
+		notificationPort.sendBurst(new BurstAlert(burstId, event.wiki(), event.title(), level, message, stats));
+		burstSummaryUseCase.enqueue(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt, burstId));
 	}
 
 	private static String prefixOf(BurstLevel level) {

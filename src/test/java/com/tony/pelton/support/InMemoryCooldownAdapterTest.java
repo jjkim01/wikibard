@@ -1,4 +1,4 @@
-package com.tony.pelton.adapter.outbound;
+package com.tony.pelton.support;
 
 import org.junit.jupiter.api.Test;
 

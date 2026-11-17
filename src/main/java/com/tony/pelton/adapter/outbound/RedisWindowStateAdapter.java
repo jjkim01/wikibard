@@ -3,7 +3,6 @@ package com.tony.pelton.adapter.outbound;
 import com.tony.pelton.core.port.out.WindowCounts;
 import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
-import org.springframework.context.annotation.Primary;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -17,7 +16,6 @@ import java.util.List;
  * 점수는 관측 시각(epochMillis)이고, 멤버는 이벤트 식별자다.
  */
 @Component
-@Primary
 public class RedisWindowStateAdapter implements WindowStateStorePort {
 
 	private static final Duration KEY_TTL = Duration.ofMinutes(10);

@@ -174,8 +174,7 @@ com.tony.pelton
 │   ├── inbound         WikimediaSseAdapter, WikimediaKafkaConsumer, BurstSummaryKafkaConsumer
 │   │   ├── dto         WikimediaChangeDto
 │   │   └── web         SoundscapeController
-│   └── outbound        RedisWindowStateAdapter(@Primary), InMemoryWindowStateAdapter,
-│                       RedisCooldownAdapter(@Primary), InMemoryCooldownAdapter,
+│   └── outbound        RedisWindowStateAdapter, RedisCooldownAdapter,
 │                       ConsoleNotificationAdapter, KafkaBurstTaskPublishAdapter
 │       ├── ai          SpringAiSummaryAdapter
 │       └── sse         SoundscapeSseBroadcaster
@@ -186,7 +185,7 @@ src/main/resources/redis
 └── cooldown_acquire.lua
 ```
 
-포트 구현은 `CoreConfig`가 묶습니다. 창 저장의 기본 빈은 `@Primary`인 `RedisWindowStateAdapter`이고, 쿨다운의 기본 빈은 `@Primary`인 `RedisCooldownAdapter`입니다. 테스트에서는 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`가 같은 포트를 대신합니다.
+포트 구현은 `CoreConfig`가 묶습니다. 창 저장은 `RedisWindowStateAdapter`, 쿨다운은 `RedisCooldownAdapter`가 맡습니다. 테스트 소스의 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`가 같은 포트를 대신합니다.
 
 ```text
 GET  /api/stream/events          SoundscapeController

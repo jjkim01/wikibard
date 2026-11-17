@@ -1,10 +1,10 @@
 package com.tony.pelton.core.service;
 
-import com.tony.pelton.adapter.outbound.InMemoryCooldownAdapter;
-import com.tony.pelton.adapter.outbound.InMemoryWindowStateAdapter;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
 import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.support.InMemoryCooldownAdapter;
+import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.MutableClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;

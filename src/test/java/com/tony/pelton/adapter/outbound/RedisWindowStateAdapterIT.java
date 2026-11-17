@@ -2,6 +2,7 @@ package com.tony.pelton.adapter.outbound;
 
 import com.tony.pelton.core.port.out.WindowCounts;
 import com.tony.pelton.core.port.out.WindowObservation;
+import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

@@ -1,7 +1,6 @@
-package com.tony.pelton.adapter.outbound;
+package com.tony.pelton.support;
 
 import com.tony.pelton.core.port.out.WindowStateStorePort;
-import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -11,7 +10,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * 외부 Redis 없이 슬라이딩 윈도우를 보관하는 인메모리 저장소.
  * 키마다 멤버는 하나이고, 값은 마지막 관측 시각이다.
  */
-@Component
 public class InMemoryWindowStateAdapter implements WindowStateStorePort {
 
 	static final long RETENTION_MILLIS = 300_000L;

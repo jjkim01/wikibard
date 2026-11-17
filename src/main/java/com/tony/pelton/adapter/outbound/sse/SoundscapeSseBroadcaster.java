@@ -53,16 +53,8 @@ public class SoundscapeSseBroadcaster {
 		send("edit", new EditPayload(wiki, title, user, bot));
 	}
 
-	public void broadcastBurst(String level, String title, String wiki, String message) {
-		broadcastBurst(level, title, wiki, message, null);
-	}
-
 	public void broadcastBurst(String level, String title, String wiki, String message, String summary) {
 		send("burst", new BurstPayload(level, title, wiki, message, summary));
-	}
-
-	public void broadcastSummary(String wiki, String title, String summary) {
-		broadcastSummary(wiki, title, summary, 0L);
 	}
 
 	public void broadcastSummary(String wiki, String title, String summary, long elapsedMs) {

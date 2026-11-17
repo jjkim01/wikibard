@@ -41,7 +41,6 @@ public class BurstSummaryKafkaConsumer {
 		this.burstSummaryUseCase = burstSummaryUseCase;
 		this.clock = clock;
 		this.meterRegistry = meterRegistry;
-		PeltonMeters.register(meterRegistry);
 	}
 
 	@KafkaListener(topics = KafkaTopics.BURST_SUMMARY_TOPIC, groupId = "pelton-burst-summary-group", concurrency = "1")

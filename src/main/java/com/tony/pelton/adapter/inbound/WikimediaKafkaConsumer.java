@@ -27,7 +27,6 @@ public class WikimediaKafkaConsumer {
 		this.wikimediaStreamUseCase = wikimediaStreamUseCase;
 		this.objectMapper = objectMapper;
 		this.meterRegistry = meterRegistry;
-		PeltonMeters.register(meterRegistry);
 	}
 
 	@KafkaListener(topics = KafkaTopics.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")

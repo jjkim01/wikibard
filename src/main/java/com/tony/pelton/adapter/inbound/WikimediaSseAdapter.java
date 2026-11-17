@@ -73,7 +73,6 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 		this.streamUrl = streamUrl;
 		this.webClient = webClient;
 		this.meterRegistry = meterRegistry;
-		PeltonMeters.register(meterRegistry);
 	}
 
 	private static WebClient defaultWebClient() {

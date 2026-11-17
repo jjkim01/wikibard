@@ -48,7 +48,6 @@ public class KafkaErrorHandlingConfig {
 			KafkaTemplate<String, String> kafkaTemplate,
 			BurstSummaryKafkaConsumer burstSummaryKafkaConsumer,
 			MeterRegistry meterRegistry) {
-		PeltonMeters.register(meterRegistry);
 		DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(
 				kafkaTemplate,
 				(record, ex) -> new TopicPartition(record.topic() + ".DLT", record.partition()));

@@ -43,7 +43,6 @@ public class BurstHistoryJpaAdapter implements BurstHistoryPort {
 		this.repository = repository;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 		this.meterRegistry = meterRegistry;
-		PeltonMeters.register(meterRegistry);
 	}
 
 	@Override

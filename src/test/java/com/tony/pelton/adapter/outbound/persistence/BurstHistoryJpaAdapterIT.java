@@ -42,7 +42,9 @@ class BurstHistoryJpaAdapterIT {
 
 		@Bean
 		MeterRegistry meterRegistry() {
-			return new SimpleMeterRegistry();
+			MeterRegistry registry = new SimpleMeterRegistry();
+			PeltonMeters.register(registry);
+			return registry;
 		}
 
 	}

@@ -36,7 +36,6 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.meterRegistry = meterRegistry;
-		PeltonMeters.register(meterRegistry);
 	}
 
 	@Override

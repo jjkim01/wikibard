@@ -5,6 +5,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.support.PostgresContainerConfiguration;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -26,7 +27,7 @@ import static org.mockito.Mockito.when;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PostgresContainerConfiguration.class})
 @Tag("integration")
 class BurstSummaryKafkaRoundTripIT {
 

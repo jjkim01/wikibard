@@ -5,6 +5,18 @@ services:
     ports:
       - "6379:6379"
 
+  postgres:
+    image: postgres:16-alpine
+    container_name: pelton-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: pelton
+      POSTGRES_USER: pelton
+      POSTGRES_PASSWORD: ${PELTON_DB_PASSWORD:?PELTON_DB_PASSWORD 환경 변수를 설정하세요}
+    volumes:
+      - pelton-postgres-data:/var/lib/postgresql/data
+
   kafka:
     image: apache/kafka:3.8.0
     hostname: pelton-kafka
@@ -26,3 +38,6 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+
+volumes:
+  pelton-postgres-data:

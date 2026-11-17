@@ -1,5 +1,6 @@
 package com.tony.pelton;
 
+import com.tony.pelton.support.PostgresContainerConfiguration;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -22,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, PostgresContainerConfiguration.class})
 @Tag("integration")
 class PeltonApplicationTests {
 

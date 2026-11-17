@@ -4,8 +4,8 @@ import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
-import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.NotificationPort;
@@ -36,7 +36,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final NotificationPort notificationPort;
 
-	private final BurstTaskPublishPort burstTaskPublishPort;
+	private final BurstSummaryUseCase burstSummaryUseCase;
 
 	private final EditBroadcastPort editBroadcastPort;
 
@@ -46,13 +46,13 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort,
+			BurstSummaryUseCase burstSummaryUseCase,
 			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.cooldownPort = cooldownPort;
 		this.notificationPort = notificationPort;
-		this.burstTaskPublishPort = burstTaskPublishPort;
+		this.burstSummaryUseCase = burstSummaryUseCase;
 		this.editBroadcastPort = editBroadcastPort;
 		this.clock = clock;
 	}
@@ -104,7 +104,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 				.formatted(prefixOf(level), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 		long triggeredAt = clock.millis();
 		notificationPort.sendBurst(new BurstAlert(event.wiki(), event.title(), level, message, stats));
-		burstTaskPublishPort.publish(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt));
+		burstSummaryUseCase.enqueue(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt));
 	}
 
 	private static String prefixOf(BurstLevel level) {

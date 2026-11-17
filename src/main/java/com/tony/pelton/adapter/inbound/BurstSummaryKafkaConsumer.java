@@ -2,10 +2,10 @@ package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.support.KafkaTopics;
 import com.tony.pelton.adapter.support.PeltonMeters;
+import com.tony.pelton.core.model.BurstSummaryReport;
 import com.tony.pelton.core.model.BurstTask;
-import com.tony.pelton.core.port.out.ArticleSummaryPort;
-import com.tony.pelton.core.port.out.ArticleSummaryResult;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.model.SummaryOutcome;
+import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -26,9 +26,7 @@ public class BurstSummaryKafkaConsumer {
 
 	private final ObjectMapper objectMapper;
 
-	private final ArticleSummaryPort articleSummaryPort;
-
-	private final NotificationPort notificationPort;
+	private final BurstSummaryUseCase burstSummaryUseCase;
 
 	private final Clock clock;
 
@@ -36,13 +34,11 @@ public class BurstSummaryKafkaConsumer {
 
 	public BurstSummaryKafkaConsumer(
 			ObjectMapper objectMapper,
-			ArticleSummaryPort articleSummaryPort,
-			NotificationPort notificationPort,
+			BurstSummaryUseCase burstSummaryUseCase,
 			Clock clock,
 			MeterRegistry meterRegistry) {
 		this.objectMapper = objectMapper;
-		this.articleSummaryPort = articleSummaryPort;
-		this.notificationPort = notificationPort;
+		this.burstSummaryUseCase = burstSummaryUseCase;
 		this.clock = clock;
 		this.meterRegistry = meterRegistry;
 		PeltonMeters.register(meterRegistry);
@@ -57,17 +53,11 @@ public class BurstSummaryKafkaConsumer {
 		long waitMs = clock.millis() - task.triggeredAt();
 		log.info("[BURST-TASK-QUEUE] wait={}ms title={}", waitMs, task.title());
 		PeltonMeters.recordQueueWait(meterRegistry, waitMs);
-		notificationPort.updateStatus(task.wiki(), task.title(), "PROCESSING");
-		ArticleSummaryResult result = articleSummaryPort.summarize(task.wiki(), task.title(), task.editCount());
-		if (result == null || result.text() == null || result.text().isBlank()) {
-			PeltonMeters.outcome(meterRegistry, PeltonMeters.STATS_EMPTY);
-			long elapsed = result == null ? 0L : result.totalElapsedMs();
-			notificationPort.updateSummary(task.wiki(), task.title(), task.stats(), elapsed);
-			return;
+		BurstSummaryReport report = burstSummaryUseCase.summarize(task);
+		PeltonMeters.outcome(meterRegistry, report.outcome().value());
+		if (report.outcome() == SummaryOutcome.AI) {
+			PeltonMeters.recordSummaryDuration(meterRegistry, report.elapsedMs());
 		}
-		PeltonMeters.outcome(meterRegistry, PeltonMeters.AI);
-		PeltonMeters.recordSummaryDuration(meterRegistry, result.totalElapsedMs());
-		notificationPort.updateSummary(task.wiki(), task.title(), result.text().strip(), result.totalElapsedMs());
 	}
 
 	public void giveUp(String payload) {
@@ -83,8 +73,8 @@ public class BurstSummaryKafkaConsumer {
 			log.warn("속보 요약 작업을 읽지 못했습니다.");
 			return;
 		}
-		PeltonMeters.outcome(meterRegistry, PeltonMeters.STATS_EXHAUSTED);
-		notificationPort.updateSummary(task.wiki(), task.title(), task.stats(), 0L);
+		PeltonMeters.outcome(meterRegistry, SummaryOutcome.STATS_EXHAUSTED.value());
+		burstSummaryUseCase.fallBackToStats(task);
 	}
 
 }

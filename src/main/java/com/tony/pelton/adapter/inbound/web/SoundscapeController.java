@@ -2,7 +2,7 @@ package com.tony.pelton.adapter.inbound.web;
 
 import com.tony.pelton.adapter.sse.SoundscapeSseBroadcaster;
 import com.tony.pelton.core.model.BurstTask;
-import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,16 +18,16 @@ public class SoundscapeController {
 
 	private final SoundscapeSseBroadcaster soundscapeSseBroadcaster;
 
-	private final BurstTaskPublishPort burstTaskPublishPort;
+	private final BurstSummaryUseCase burstSummaryUseCase;
 
 	private final Clock clock;
 
 	public SoundscapeController(
 			SoundscapeSseBroadcaster soundscapeSseBroadcaster,
-			BurstTaskPublishPort burstTaskPublishPort,
+			BurstSummaryUseCase burstSummaryUseCase,
 			Clock clock) {
 		this.soundscapeSseBroadcaster = soundscapeSseBroadcaster;
-		this.burstTaskPublishPort = burstTaskPublishPort;
+		this.burstSummaryUseCase = burstSummaryUseCase;
 		this.clock = clock;
 	}
 
@@ -38,7 +38,7 @@ public class SoundscapeController {
 
 	@PostMapping("/api/stream/burst/retry")
 	public ResponseEntity<Void> retry(@RequestBody BurstRetryRequest request) {
-		burstTaskPublishPort.publish(new BurstTask(
+		burstSummaryUseCase.enqueue(new BurstTask(
 				request.wiki(),
 				request.title(),
 				request.editCount(),

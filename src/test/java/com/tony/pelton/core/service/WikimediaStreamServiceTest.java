@@ -8,6 +8,7 @@ import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.support.InMemoryCooldownAdapter;
 import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.MutableClock;
+import com.tony.pelton.support.RecordingBurstSummaryUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -36,8 +37,7 @@ class WikimediaStreamServiceTest {
 	void setUp() {
 		notifications = new RecordingNotificationPort();
 		clock = new MutableClock(START);
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, task -> {
-		}, broadcasts::add, clock);
+		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, new RecordingBurstSummaryUseCase(), broadcasts::add, clock);
 	}
 
 	@Test
@@ -183,7 +183,8 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void publishesTheFiveMinuteEditCountWithTheStatsCard() {
-		List<BurstTask> tasks = new ArrayList<>();
+		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
+		List<BurstTask> tasks = summaryUseCase.enqueued();
 		List<String> summaries = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
 			@Override
@@ -203,7 +204,7 @@ class WikimediaStreamServiceTest {
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
-				tasks::add,
+				summaryUseCase,
 				event -> {
 				},
 				Clock.systemUTC());
@@ -223,7 +224,8 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void publishesABurstTaskWithoutUpdatingTheSummary() {
-		List<BurstTask> tasks = new ArrayList<>();
+		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
+		List<BurstTask> tasks = summaryUseCase.enqueued();
 		List<String> immediate = new ArrayList<>();
 		List<String> updates = new ArrayList<>();
 		NotificationPort recording = new NotificationPort() {
@@ -245,7 +247,7 @@ class WikimediaStreamServiceTest {
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
-				tasks::add,
+				summaryUseCase,
 				event -> {
 				},
 				Clock.systemUTC());

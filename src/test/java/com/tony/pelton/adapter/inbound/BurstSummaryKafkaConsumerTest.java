@@ -3,10 +3,12 @@ package com.tony.pelton.adapter.inbound;
 import com.tony.pelton.adapter.support.PeltonMeters;
 import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstTask;
+import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
+import com.tony.pelton.core.service.BurstSummaryService;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -15,6 +17,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.time.Clock;
+import java.util.concurrent.CompletableFuture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -166,7 +169,9 @@ class BurstSummaryKafkaConsumerTest {
 			}
 		};
 		registry = new SimpleMeterRegistry();
-		return new BurstSummaryKafkaConsumer(json, summaries, notifications, Clock.systemUTC(), registry);
+		BurstSummaryUseCase useCase = new BurstSummaryService(
+				summaries, notifications, task -> CompletableFuture.completedFuture(null));
+		return new BurstSummaryKafkaConsumer(json, useCase, Clock.systemUTC(), registry);
 	}
 
 	private double outcome(String result) {

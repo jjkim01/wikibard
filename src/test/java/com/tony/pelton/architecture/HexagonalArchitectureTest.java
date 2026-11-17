@@ -31,4 +31,9 @@ class HexagonalArchitectureTest {
 			.that().resideInAPackage("com.tony.pelton.adapter.outbound..")
 			.should().dependOnClassesThat().resideInAPackage("com.tony.pelton.adapter.inbound..");
 
+	@ArchTest
+	static final ArchRule inboundAdaptersCallCoreThroughInboundPorts = noClasses()
+			.that().resideInAPackage("com.tony.pelton.adapter.inbound..")
+			.should().dependOnClassesThat().resideInAPackage("com.tony.pelton.core.service..");
+
 }

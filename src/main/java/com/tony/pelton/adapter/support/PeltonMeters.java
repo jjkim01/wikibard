@@ -1,5 +1,6 @@
 package com.tony.pelton.adapter.support;
 
+import com.tony.pelton.core.model.SummaryOutcome;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -34,13 +35,13 @@ public final class PeltonMeters {
 
 	public static final String TAG_TOPIC = "topic";
 
-	public static final String AI = "ai";
+	public static final String AI = SummaryOutcome.AI.value();
 
-	public static final String STATS_EMPTY = "stats_empty";
+	public static final String STATS_EMPTY = SummaryOutcome.STATS_EMPTY.value();
 
-	public static final String STATS_EXHAUSTED = "stats_exhausted";
+	public static final String STATS_EXHAUSTED = SummaryOutcome.STATS_EXHAUSTED.value();
 
-	public static final String STATS_PUBLISH_FAILED = "stats_publish_failed";
+	public static final String STATS_PUBLISH_FAILED = SummaryOutcome.STATS_PUBLISH_FAILED.value();
 
 	public static final String PUBLISHED = "published";
 

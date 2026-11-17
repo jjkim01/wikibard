@@ -1,11 +1,14 @@
 package com.tony.pelton.config;
 
+import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.NotificationPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
+import com.tony.pelton.core.service.BurstSummaryService;
 import com.tony.pelton.core.service.WikimediaStreamService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,15 +18,24 @@ import java.time.Clock;
 @Configuration
 public class CoreConfig {
 
+	@Bean
+	public BurstSummaryUseCase burstSummaryUseCase(
+			ArticleSummaryPort articleSummaryPort,
+			NotificationPort notificationPort,
+			BurstTaskPublishPort burstTaskPublishPort) {
+		return new BurstSummaryService(articleSummaryPort, notificationPort, burstTaskPublishPort);
+	}
+
 	@Bean(name = "wikimediaStreamUseCase")
 	public WikimediaStreamUseCase wikimediaStreamUseCase(
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,
 			NotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort,
+			BurstSummaryUseCase burstSummaryUseCase,
 			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
-		return new WikimediaStreamService(windowStateStorePort, cooldownPort, notificationPort, burstTaskPublishPort, editBroadcastPort, clock);
+		return new WikimediaStreamService(
+				windowStateStorePort, cooldownPort, notificationPort, burstSummaryUseCase, editBroadcastPort, clock);
 	}
 
 }

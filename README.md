@@ -45,7 +45,7 @@
 ## 동작 흐름
 
 1. Wikimedia EventStreams의 `recentchange`를 WebClient SSE로 받아 Kafka `wiki-recentchange`(파티션 3)에 넣습니다.
-2. 컨슈머가 본문 편집만 걸러 브라우저로 바로 보냅니다. 브라우저는 봇 편집과 사람 편집에 다른 소리를 냅니다.
+2. 리스너가 본문 편집만 걸러 브라우저로 바로 보냅니다. 브라우저는 봇 편집과 사람 편집에 다른 소리를 냅니다.
 3. 판정 코어가 Redis 5분 창으로 속보를 판정하고, 통계 카드를 SSE로 즉시 보냅니다.
 4. 요약 작업은 Kafka `wiki-burst-summary`(파티션 1)에 넣습니다. 단일 컨슈머가 MediaWiki API(최대 2회)로 변경 내용을 모으고, Spring AI로 두 줄 요약을 만들어 카드를 갱신합니다.
 5. 속보를 판정한 순간 PostgreSQL `burst_history`에 요약 대기 행을 남기고, 요약을 시작하고 끝낼 때마다 같은 행을 갱신합니다. `GET /api/bursts`로 최근 이력을 봅니다.
@@ -91,17 +91,17 @@ export GROQ_API_KEY=...
 ```mermaid
 flowchart LR
   subgraph Ingest[수집]
-    WM[Wikimedia EventStreams SSE] --> SSE[WikimediaSseAdapter]
+    WM[Wikimedia EventStreams SSE] --> SSE[WikimediaSseIngestAdapter]
     SSE -->|key=wiki:title| T1[(Kafka wiki-recentchange P=3)]
   end
   subgraph Detect[판정 - 순수 Java 코어]
-    T1 --> KC[WikimediaKafkaConsumer 필터]
-    KC --> CORE[WikimediaStreamService]
+    T1 --> KC[WikimediaEditKafkaListener 필터]
+    KC --> CORE[EditBurstDetectionService]
     CORE <--> R[(Redis ZSET 5분 창)]
   end
   subgraph Summarize[요약]
     CORE -->|BurstTask| T2[(Kafka wiki-burst-summary P=1)]
-    T2 --> BSC[BurstSummaryKafkaConsumer concurrency=1]
+    T2 --> BSC[BurstSummaryKafkaListener concurrency=1]
     BSC --> MW[MediaWiki API 최대 2회]
     BSC --> LLM[Spring AI ChatClient → Groq]
     BSC -.->|재시도 소진| DLT["wiki-burst-summary.DLT"]
@@ -128,11 +128,16 @@ flowchart LR
 | `core.model` | 편집 이벤트, 속보 알림·작업, 속보 이력과 그 상태 열거형 | `java.*` |
 | `core.port.in` | 코어가 제공하는 유스케이스: 편집 처리, 요약 큐잉·처리·폴백, 이력 조회 | 코어 |
 | `core.port.out` | 코어가 필요로 하는 것: 윈도우 저장, 쿨다운, 알림, 편집 전달, 요약 모델, 요약 큐, 이력 저장 | 코어 |
-| `core.service` | 속보 판정 규칙(`WikimediaStreamService`), 요약 흐름(`BurstSummaryService`), 이력 조회 | 코어 |
-| `adapter.inbound` | Wikimedia SSE 수집, Kafka 컨슈머 두 개(편집 필터, 요약 소비), HTTP 컨트롤러(SSE 구독, 수동 재시도, 이력 조회) | 코어의 `port.in`·`model` |
-| `adapter.outbound` | Redis 윈도우·쿨다운, Kafka 요약 큐 발행, 화면 알림·편집 전달, Spring AI 요약(`ai`), PostgreSQL 이력(`persistence`) | 코어의 `port.out`·`model` |
-| `adapter.sse` | 화면 SSE 연결 목록. 구독(인바운드)과 전송(아웃바운드)이 함께 쓰므로 공유 | 없음 |
-| `adapter.support` | Kafka 토픽 이름, Micrometer 지표 이름과 기록 헬퍼 | 코어 모델 |
+| `core.service` | 속보 판정 규칙(`EditBurstDetectionService`), 요약 흐름(`BurstSummaryService`), 이력 조회 | 코어 |
+| `adapter.inbound.wikimedia` | Wikimedia SSE 수집과 JSON 형식(`WikimediaChangeDto`)을 코어 모델로 번역 | 코어의 `model` |
+| `adapter.inbound.kafka` | Kafka 토픽 리스너 두 개(편집 필터, 요약 소비) | 코어의 `port.in`·`model` |
+| `adapter.inbound.web` | HTTP 컨트롤러(SSE 구독, 수동 재시도, 이력 조회) | 코어의 `port.in`·`model` |
+| `adapter.outbound.redis` | 5분 윈도우(`RedisWindowStateAdapter`)와 쿨다운(`RedisCooldownAdapter`) | 코어의 `port.out`·`model` |
+| `adapter.outbound.kafka` | 요약 작업 발행(`KafkaBurstTaskPublishAdapter`) | 코어의 `port.out`·`model` |
+| `adapter.outbound.jpa` | PostgreSQL 이력 저장 | 코어의 `port.out`·`model` |
+| `adapter.outbound.sse` | 브라우저로 속보·편집 푸시 | 코어의 `port.out`·`model` |
+| `adapter.outbound.ai` | Spring AI(Groq) 요약 | 코어의 `port.out`·`model` |
+| `adapter.shared` | 어댑터끼리 함께 쓰는 값: 화면 SSE 연결 목록, Kafka 토픽 이름, Micrometer 지표 이름 | 코어 모델 |
 | `config` | 빈 조립(`CoreConfig`), Kafka 토픽·에러 핸들러, 시계, 지표 등록 | 전부 |
 
 규칙은 `HexagonalArchitectureTest`가 검증합니다.
@@ -140,7 +145,9 @@ flowchart LR
 - 코어는 코어 자신과 `java.*`만 참조합니다.
 - 어댑터는 `config`를 참조하지 않습니다.
 - 인바운드 어댑터와 아웃바운드 어댑터는 서로 참조하지 않습니다.
-- 인바운드 어댑터는 `core.service` 구현 대신 포트만 부릅니다.
+- 어댑터는 `core.service` 구현 대신 포트만 부릅니다.
+- `adapter.shared`는 인바운드와 아웃바운드 어댑터를 참조하지 않습니다.
+- 아웃바운드 기술 패키지(`redis`, `kafka`, `jpa`, `sse`, `ai`)끼리, 인바운드 기술 패키지(`wikimedia`, `kafka`, `web`)끼리 서로 참조하지 않습니다.
 
 ## 속보 이력 저장
 
@@ -171,7 +178,7 @@ flowchart LR
 
 ## 속보 판정 규칙
 
-`WikimediaStreamService`는 이벤트 하나를 받을 때마다 아래를 차례로 확인합니다. 창의 시각은 이벤트의 편집 시각이 아니라 컨슈머가 처리한 시각(주입한 `Clock`의 현재 시각, 운영 기본값은 `Clock.systemUTC()`)입니다.
+`EditBurstDetectionService`는 이벤트 하나를 받을 때마다 아래를 차례로 확인합니다. 창의 시각은 이벤트의 편집 시각이 아니라 컨슈머가 처리한 시각(주입한 `Clock`의 현재 시각, 운영 기본값은 `Clock.systemUTC()`)입니다.
 
 1. 같은 위키, 같은 문서의 최근 5분 편집이 3회 이상
 2. 그 문서의 최근 5분 고유 편집자가 2명 이상 (봇 계정도 편집자 수에 포함)
@@ -179,7 +186,7 @@ flowchart LR
 4. 같은 문서는 알림 후 5분 동안 다시 알리지 않음 (쿨다운, Redis `SET NX PX`)
 5. 같은 제목이 최근 5분 안에 서로 다른 위키 2곳 이상에서 편집되었으면 글로벌 속보, 아니면 단일 언어 속보
 
-코어에 들어오기 전에 `WikimediaKafkaConsumer`가 본문(namespace 0)의 `edit`/`new`만 남깁니다. 식별자가 `wiki`로 끝나지 않는 위키와 `wikidatawiki`, `commonswiki`는 버립니다.
+코어에 들어오기 전에 `WikimediaEditKafkaListener`가 본문(namespace 0)의 `edit`/`new`만 남깁니다. 식별자가 `wiki`로 끝나지 않는 위키와 `wikidatawiki`, `commonswiki`는 버립니다.
 
 ## 설계 결정과 트레이드오프
 
@@ -208,9 +215,9 @@ flowchart LR
 
 ### 3. 헥사고날 코어
 
-- **선택**: 판정 규칙과 요약 흐름은 포트(`WindowStateStorePort`, `CooldownPort`, `NotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`, `BurstHistoryPort`, `EditBroadcastPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다. 요약 소비·폴백·재큐잉 규칙도 어댑터가 아니라 코어(`BurstSummaryService`)에 있어, Kafka 컨슈머는 역직렬화와 지표 기록만 합니다.
+- **선택**: 판정 규칙과 요약 흐름은 포트(`WindowStateStorePort`, `CooldownPort`, `BurstNotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`, `BurstHistoryPort`, `EditBroadcastPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다. 요약 소비·폴백·재큐잉 규칙도 어댑터가 아니라 코어(`BurstSummaryService`)에 있어, Kafka 컨슈머는 역직렬화와 지표 기록만 합니다.
 - **얻은 것**: Redis 대신 테스트 소스의 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
-- **대가**: 방향 규칙을 지키려고 둘이 함께 쓰는 값(SSE 연결 목록, 토픽 이름, 지표)은 `adapter.sse`·`adapter.support` 공유 패키지에 두었습니다. 어댑터 계층 안에 "공유"라는 세 번째 갈래가 생긴 셈입니다. 또 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
+- **대가**: 방향 규칙을 지키려고 둘이 함께 쓰는 값(SSE 연결 목록, 토픽 이름, 지표)은 `adapter.shared` 패키지에 두었습니다. 어댑터 계층 안에 "공유"라는 세 번째 갈래가 생긴 셈입니다. 또 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
 - **다음 단계**: 두 시계 차이가 문제가 되면 Redis `TIME`을 기준 시각으로 쓰는 방식과 비교합니다.
 
 ### 4. 이력은 PostgreSQL에 최선 노력으로 남긴다
@@ -354,7 +361,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 
 이 지표로 잰 실행 결과는 아직 없습니다. 앞의 지연 표 값은 로그에서 뽑은 것입니다.
 
-한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 재시도 소진 시 DLT와 `stats_exhausted`가 함께 오르는 것을 `KafkaDeadLetterIT`로 확인합니다. 수집의 발행·제외·파싱 실패와 소비의 본문·건너뜀은 `WikimediaSseAdapterTest`, `WikimediaKafkaConsumerTest`로 확인합니다.
+한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 재시도 소진 시 DLT와 `stats_exhausted`가 함께 오르는 것을 `KafkaDeadLetterIT`로 확인합니다. 수집의 발행·제외·파싱 실패와 소비의 본문·건너뜀은 `WikimediaSseIngestAdapterTest`, `WikimediaEditKafkaListenerTest`로 확인합니다.
 
 ```bash
 curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
@@ -367,19 +374,19 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-17 main 코드 기준 `./gradlew test` 실행 결과(120개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
+아래 개수는 2026-11-18 main 코드 기준 `./gradlew test` 실행 결과(123개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
-| `HexagonalArchitectureTest` | 코어는 `java.*`만 참조, 어댑터는 `config` 비참조, 인바운드와 아웃바운드 어댑터 상호 비참조, 인바운드 어댑터는 `core.service` 비참조 | ArchUnit, Docker 불필요 | 5 |
-| `WikimediaStreamServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계), 편집 전달, 감지 이력 기록, `burstId` 일치 | `InMemoryWindowStateAdapter`, `InMemoryCooldownAdapter`, 가변 `Clock`으로 Spring 없이 단위 테스트 | 19 |
+| `HexagonalArchitectureTest` | 코어는 `java.*`만 참조, 어댑터는 `config` 비참조, 인바운드와 아웃바운드 어댑터 상호 비참조, 어댑터는 `core.service` 비참조, `shared`의 방향 비참조, 기술 패키지끼리 비참조 | ArchUnit, Docker 불필요 | 8 |
+| `EditBurstDetectionServiceTest` | 속보 판정 규칙(임계값, 고유 편집자, 봇만 편집, 쿨다운, 글로벌 판정, 작업 발행, 5분 경계), 편집 전달, 감지 이력 기록, `burstId` 일치 | `InMemoryWindowStateAdapter`, `InMemoryCooldownAdapter`, 가변 `Clock`으로 Spring 없이 단위 테스트 | 19 |
 | `BurstSummaryServiceTest` | 큐 투입 실패 시 `FAILED`와 통계 폴백, AI·빈 요약 결과, 모델 실패 시 시도만 기록, 폴백 사유, `burstId` 없는 작업 | 가짜 포트로 단위 테스트 | 7 |
 | `BurstHistoryQueryServiceTest` | 조회 limit 보정 | 단위 테스트 | 3 |
-| `BurstSummaryKafkaConsumerTest` | 요약 성공(`ai`)과 소요·큐 대기, 빈 응답의 즉시 통계 폴백(`stats_empty`), 요약 불가 예외는 outcome 없음, 잘못된 JSON, 빈 페이로드, `burstId` 없는 옛 메시지, 소진 후 통계 폴백(`stats_exhausted`) | 가짜 포트와 `SimpleMeterRegistry`로 단위 테스트 | 8 |
+| `BurstSummaryKafkaListenerTest` | 요약 성공(`ai`)과 소요·큐 대기, 빈 응답의 즉시 통계 폴백(`stats_empty`), 요약 불가 예외는 outcome 없음, 잘못된 JSON, 빈 페이로드, `burstId` 없는 옛 메시지, 소진 후 통계 폴백(`stats_exhausted`) | 가짜 포트와 `SimpleMeterRegistry`로 단위 테스트 | 8 |
 | `KafkaBurstTaskPublishAdapterTest` | 발행 실패 시 future 실패와 `stats_publish_failed`, 성공 시 지표 없음 | 단위 테스트 | 2 |
-| `SoundscapeNotificationAdapterTest` | 쉼표가 든 제목과 레벨·`burstId` 전달, 빈 통계·빈 요약 처리 | Mockito로 단위 테스트 | 4 |
-| `WikimediaKafkaConsumerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 `skipped`, 본문 편집은 `article`이고 코어를 한 번 부름 | 단위 테스트 | 3 |
-| `WikimediaSseAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기와 `published`·연결 수, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 `filtered`, JSON이 아니면 `parse_failed` | 단위 테스트 + JDK `HttpServer` 스텁 | 6 |
+| `SseBurstNotificationAdapterTest` | 쉼표가 든 제목과 레벨·`burstId` 전달, 빈 통계·빈 요약 처리 | Mockito로 단위 테스트 | 4 |
+| `WikimediaEditKafkaListenerTest` | 잘못된 JSON은 예외, 본문이 아닌 이벤트는 `skipped`, 본문 편집은 `article`이고 코어를 한 번 부름 | 단위 테스트 | 3 |
+| `WikimediaSseIngestAdapterTest` | 재연결 백오프의 `transientErrors`, `Last-Event-ID` 이어 받기와 `published`·연결 수, 4xx면 이어 받기 위치를 버림, 위키백과가 아닌 이벤트는 `filtered`, JSON이 아니면 `parse_failed` | 단위 테스트 + JDK `HttpServer` 스텁 | 6 |
 | `KafkaErrorHandlingConfigTest` | 토픽별 재시도 횟수와 간격 | Spring 없이 `BackOff`를 확인 | 3 |
 | `SoundscapeControllerTest` | 재시도 작업의 `triggeredAt`이 주입한 `Clock`과 같고 `burstId`를 이어 씀 | Spring 없이 단위 테스트 | 1 |
 | `BurstHistoryControllerTest` | JSON 응답 형태, 기본 limit 20, 요청 limit 전달 | `MockMvc` standalone | 3 |

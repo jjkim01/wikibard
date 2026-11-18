@@ -137,7 +137,7 @@ flowchart LR
 | `adapter.outbound.jpa` | PostgreSQL 이력 저장 | 코어의 `port.out`·`model` |
 | `adapter.outbound.sse` | 브라우저로 속보·편집 푸시 | 코어의 `port.out`·`model` |
 | `adapter.outbound.ai` | Spring AI(Groq) 요약 | 코어의 `port.out`·`model` |
-| `adapter.shared` | 어댑터끼리 함께 쓰는 값: 화면 SSE 연결 목록, Kafka 토픽 이름, Micrometer 지표 이름 | 코어 모델 |
+| `adapter.shared` | 어댑터끼리 함께 쓰는 값 두 가지: 화면 SSE 연결 목록, Micrometer 지표 이름. Kafka 토픽 이름은 `application.properties`(`pelton.kafka.topic.*`)에서 읽습니다. | 코어 모델 |
 | `config` | 빈 조립(`CoreConfig`), Kafka 토픽·에러 핸들러, 시계, 지표 등록 | 전부 |
 
 규칙은 `HexagonalArchitectureTest`가 검증합니다.
@@ -217,7 +217,7 @@ flowchart LR
 
 - **선택**: 판정 규칙과 요약 흐름은 포트(`WindowStateStorePort`, `CooldownPort`, `BurstNotificationPort`, `BurstTaskPublishPort`, `ArticleSummaryPort`, `BurstHistoryPort`, `EditBroadcastPort`)에만 의존하고, 구현은 `CoreConfig`에서 묶습니다. 요약 소비·폴백·재큐잉 규칙도 어댑터가 아니라 코어(`BurstSummaryService`)에 있어, Kafka 컨슈머는 역직렬화와 지표 기록만 합니다.
 - **얻은 것**: Redis 대신 테스트 소스의 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`를 끼워 Spring 없이 판정 규칙을 테스트합니다. 요약 모델을 다섯 개 거치고 공급자를 NVIDIA NIM에서 Groq로 바꾸는 동안, 코어는 바꾸지 않고 `ArticleSummaryPort` 구현과 설정만 교체했습니다. 시간은 생성자로 주입한 `Clock`으로 읽으므로, 테스트에서 가변 시계로 5분 경계와 쿨다운 만료를 재현합니다.
-- **대가**: 방향 규칙을 지키려고 둘이 함께 쓰는 값(SSE 연결 목록, 토픽 이름, 지표)은 `adapter.shared` 패키지에 두었습니다. 어댑터 계층 안에 "공유"라는 세 번째 갈래가 생긴 셈입니다. 또 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
+- **대가**: 방향 규칙을 지키려고 둘이 함께 쓰는 값(SSE 연결 목록, 지표 이름)은 `adapter.shared` 패키지에 두었습니다. 토픽 이름은 공유 코드 대신 설정값으로 옮겼습니다. 어댑터 계층 안에 "공유"라는 세 번째 갈래가 생긴 셈입니다. 또 쿨다운 판정 시각은 앱 `Clock`이고 키 만료는 Redis 서버 시계라서, 두 시계가 어긋나면 경계가 흔들립니다. 그래도 `NX`만 쓰고 `Clock`을 무시하면 `until <= now` 재오픈과 가변 시계 테스트를 잃어서, 값에 until을 남깁니다.
 - **다음 단계**: 두 시계 차이가 문제가 되면 Redis `TIME`을 기준 시각으로 쓰는 방식과 비교합니다.
 
 ### 4. 이력은 PostgreSQL에 최선 노력으로 남긴다

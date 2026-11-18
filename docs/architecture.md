@@ -205,7 +205,7 @@ com.tony.pelton
 │   │   ├── jpa         BurstHistoryJpaAdapter, BurstHistoryEntity, BurstHistoryJpaRepository
 │   │   ├── sse         SseBurstNotificationAdapter, SseEditBroadcastAdapter
 │   │   └── ai          SpringAiSummaryAdapter
-│   └── shared          SoundscapeSseBroadcaster, KafkaTopics, PeltonMeters (어댑터끼리 공유)
+│   └── shared          SoundscapeSseBroadcaster, PeltonMeters (어댑터끼리 공유)
 └── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig, PeltonMetricsConfig
 
 src/main/resources

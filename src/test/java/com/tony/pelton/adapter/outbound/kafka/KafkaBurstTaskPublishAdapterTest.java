@@ -1,6 +1,5 @@
 package com.tony.pelton.adapter.outbound.kafka;
 
-import com.tony.pelton.adapter.shared.KafkaTopics;
 import com.tony.pelton.adapter.shared.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -26,15 +25,17 @@ class KafkaBurstTaskPublishAdapterTest {
 
 	private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
 
+	private static final String TOPIC = "wiki-burst-summary";
+
 	@SuppressWarnings("unchecked")
 	private final KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
 
 	private final KafkaBurstTaskPublishAdapter adapter = new KafkaBurstTaskPublishAdapter(
-			kafkaTemplate, JsonMapper.builder().build(), registry);
+			kafkaTemplate, JsonMapper.builder().build(), registry, TOPIC);
 
 	@Test
 	void failsTheFutureAndRecordsTheOutcomeWhenTheBrokerRejects() {
-		when(kafkaTemplate.send(eq(KafkaTopics.BURST_SUMMARY_TOPIC), anyString(), anyString()))
+		when(kafkaTemplate.send(eq(TOPIC), anyString(), anyString()))
 				.thenReturn(CompletableFuture.failedFuture(new RuntimeException("broker")));
 
 		CompletableFuture<Void> published = adapter.publish(TASK);
@@ -45,7 +46,7 @@ class KafkaBurstTaskPublishAdapterTest {
 
 	@Test
 	void completesTheFutureWithoutAnOutcomeWhenTheBrokerAccepts() {
-		when(kafkaTemplate.send(eq(KafkaTopics.BURST_SUMMARY_TOPIC), anyString(), anyString()))
+		when(kafkaTemplate.send(eq(TOPIC), anyString(), anyString()))
 				.thenReturn(CompletableFuture.completedFuture(null));
 
 		CompletableFuture<Void> published = adapter.publish(TASK);

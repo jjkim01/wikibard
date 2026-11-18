@@ -1,6 +1,5 @@
 package com.tony.pelton.adapter.inbound.kafka;
 
-import com.tony.pelton.adapter.shared.KafkaTopics;
 import com.tony.pelton.adapter.shared.PeltonMeters;
 import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
@@ -28,7 +27,7 @@ public class WikimediaEditKafkaListener {
 		this.meterRegistry = meterRegistry;
 	}
 
-	@KafkaListener(topics = KafkaTopics.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")
+	@KafkaListener(topics = "${pelton.kafka.topic.recent-change}", groupId = "pelton-group")
 	public void consume(String payload) {
 		ArticleEdit event = objectMapper.readValue(payload, ArticleEdit.class);
 		if (!isArticleChange(event)) {

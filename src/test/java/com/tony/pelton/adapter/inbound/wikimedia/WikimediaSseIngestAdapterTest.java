@@ -86,6 +86,7 @@ class WikimediaSseIngestAdapterTest {
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
+				"wiki-recentchange",
 				WebClient.create(),
 				registry);
 		try {
@@ -134,6 +135,7 @@ class WikimediaSseIngestAdapterTest {
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
+				"wiki-recentchange",
 				WebClient.create(),
 				registry);
 		try {
@@ -190,6 +192,7 @@ class WikimediaSseIngestAdapterTest {
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
+				"wiki-recentchange",
 				WebClient.create(),
 				new SimpleMeterRegistry());
 		try {
@@ -236,6 +239,7 @@ class WikimediaSseIngestAdapterTest {
 				kafkaTemplate,
 				JsonMapper.builder().build(),
 				"http://127.0.0.1:" + port + "/stream",
+				"wiki-recentchange",
 				WebClient.create(),
 				registry);
 		try {

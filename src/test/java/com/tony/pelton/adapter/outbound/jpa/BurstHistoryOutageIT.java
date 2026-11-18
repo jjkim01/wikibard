@@ -21,6 +21,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
+import java.util.List;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -52,7 +53,7 @@ class BurstHistoryOutageIT {
 		@Bean
 		MeterRegistry meterRegistry() {
 			MeterRegistry registry = new SimpleMeterRegistry();
-			PeltonMeters.register(registry);
+			PeltonMeters.register(registry, List.of());
 			return registry;
 		}
 

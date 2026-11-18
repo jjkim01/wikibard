@@ -2,11 +2,11 @@ package com.tony.pelton.config;
 
 import com.tony.pelton.adapter.inbound.kafka.BurstSummaryKafkaListener;
 import com.tony.pelton.adapter.inbound.kafka.InvalidKafkaPayloadException;
-import com.tony.pelton.adapter.shared.KafkaTopics;
 import com.tony.pelton.adapter.shared.PeltonMeters;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -25,15 +25,15 @@ public class KafkaErrorHandlingConfig {
 
 	private static final Logger log = LoggerFactory.getLogger(KafkaErrorHandlingConfig.class);
 
-	static BackOff backOffFor(String topic) {
-		if (KafkaTopics.BURST_SUMMARY_TOPIC.equals(topic)) {
+	static BackOff backOffFor(String topic, String burstSummaryTopic, String recentChangeTopic) {
+		if (burstSummaryTopic.equals(topic)) {
 			ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(1);
 			backOff.setInitialInterval(2_000L);
 			backOff.setMultiplier(1.0);
 			backOff.setMaxInterval(2_000L);
 			return backOff;
 		}
-		if (KafkaTopics.WIKI_RECENTCHANGE_TOPIC.equals(topic)) {
+		if (recentChangeTopic.equals(topic)) {
 			ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(2);
 			backOff.setInitialInterval(200L);
 			backOff.setMultiplier(2.0);
@@ -46,20 +46,22 @@ public class KafkaErrorHandlingConfig {
 	@Bean
 	CommonErrorHandler kafkaErrorHandler(
 			KafkaTemplate<String, String> kafkaTemplate,
-			BurstSummaryKafkaListener burstSummaryKafkaConsumer,
-			MeterRegistry meterRegistry) {
+			BurstSummaryKafkaListener burstSummaryKafkaListener,
+			MeterRegistry meterRegistry,
+			@Value("${pelton.kafka.topic.burst-summary}") String burstSummaryTopic,
+			@Value("${pelton.kafka.topic.recent-change}") String recentChangeTopic) {
 		DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(
 				kafkaTemplate,
 				(record, ex) -> new TopicPartition(record.topic() + ".DLT", record.partition()));
 		ConsumerRecordRecoverer recoverer = (record, ex) -> {
 			deadLetter.accept(record, ex);
 			PeltonMeters.dlt(meterRegistry, record.topic());
-			if (KafkaTopics.BURST_SUMMARY_TOPIC.equals(record.topic()) && record.value() instanceof String payload) {
-				burstSummaryKafkaConsumer.giveUp(payload);
+			if (burstSummaryTopic.equals(record.topic()) && record.value() instanceof String payload) {
+				burstSummaryKafkaListener.giveUp(payload);
 			}
 		};
-		DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOffFor(""));
-		handler.setBackOffFunction((record, ex) -> backOffFor(record.topic()));
+		DefaultErrorHandler handler = new DefaultErrorHandler(recoverer, backOffFor("", burstSummaryTopic, recentChangeTopic));
+		handler.setBackOffFunction((record, ex) -> backOffFor(record.topic(), burstSummaryTopic, recentChangeTopic));
 		handler.addNotRetryableExceptions(JacksonException.class, InvalidKafkaPayloadException.class);
 		handler.setRetryListeners((record, ex, attempt) -> {
 			PeltonMeters.deliveryFailure(meterRegistry, record.topic());

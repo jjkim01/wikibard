@@ -1,7 +1,7 @@
 package com.tony.pelton.config;
 
-import com.tony.pelton.adapter.shared.KafkaTopics;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
@@ -9,33 +9,35 @@ import org.springframework.kafka.config.TopicBuilder;
 @Configuration
 public class KafkaConfig {
 
+	private static final String DEAD_LETTER_SUFFIX = ".DLT";
+
 	@Bean
-	public NewTopic wikiRecentChangeTopic() {
-		return TopicBuilder.name(KafkaTopics.WIKI_RECENTCHANGE_TOPIC)
+	public NewTopic wikiRecentChangeTopic(@Value("${pelton.kafka.topic.recent-change}") String topic) {
+		return TopicBuilder.name(topic)
 				.partitions(3)
 				.replicas(1)
 				.build();
 	}
 
 	@Bean
-	public NewTopic burstSummaryTopic() {
-		return TopicBuilder.name(KafkaTopics.BURST_SUMMARY_TOPIC)
+	public NewTopic burstSummaryTopic(@Value("${pelton.kafka.topic.burst-summary}") String topic) {
+		return TopicBuilder.name(topic)
 				.partitions(1)
 				.replicas(1)
 				.build();
 	}
 
 	@Bean
-	public NewTopic wikiRecentChangeDltTopic() {
-		return TopicBuilder.name(KafkaTopics.WIKI_RECENTCHANGE_DLT)
+	public NewTopic wikiRecentChangeDltTopic(@Value("${pelton.kafka.topic.recent-change}") String topic) {
+		return TopicBuilder.name(topic + DEAD_LETTER_SUFFIX)
 				.partitions(3)
 				.replicas(1)
 				.build();
 	}
 
 	@Bean
-	public NewTopic burstSummaryDltTopic() {
-		return TopicBuilder.name(KafkaTopics.BURST_SUMMARY_DLT)
+	public NewTopic burstSummaryDltTopic(@Value("${pelton.kafka.topic.burst-summary}") String topic) {
+		return TopicBuilder.name(topic + DEAD_LETTER_SUFFIX)
 				.partitions(1)
 				.replicas(1)
 				.build();

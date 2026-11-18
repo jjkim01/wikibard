@@ -1,12 +1,12 @@
 package com.tony.pelton.adapter.outbound.kafka;
 
-import com.tony.pelton.adapter.shared.KafkaTopics;
 import com.tony.pelton.adapter.shared.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.SummaryOutcome;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
@@ -29,20 +29,24 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 
 	private final MeterRegistry meterRegistry;
 
+	private final String topic;
+
 	public KafkaBurstTaskPublishAdapter(
 			KafkaTemplate<String, String> kafkaTemplate,
 			ObjectMapper objectMapper,
-			MeterRegistry meterRegistry) {
+			MeterRegistry meterRegistry,
+			@Value("${pelton.kafka.topic.burst-summary}") String topic) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.meterRegistry = meterRegistry;
+		this.topic = topic;
 	}
 
 	@Override
 	public CompletableFuture<Void> publish(BurstTask task) {
 		try {
 			String value = objectMapper.writeValueAsString(task);
-			return kafkaTemplate.send(KafkaTopics.BURST_SUMMARY_TOPIC, task.wiki() + ":" + task.title(), value)
+			return kafkaTemplate.send(topic, task.wiki() + ":" + task.title(), value)
 					.<Void>thenApply(result -> null)
 					.whenComplete((ignored, ex) -> {
 						if (ex != null) {

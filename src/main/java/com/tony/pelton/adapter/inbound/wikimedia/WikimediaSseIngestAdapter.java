@@ -1,6 +1,5 @@
 package com.tony.pelton.adapter.inbound.wikimedia;
 
-import com.tony.pelton.adapter.shared.KafkaTopics;
 import com.tony.pelton.adapter.shared.PeltonMeters;
 import com.tony.pelton.core.model.ArticleEdit;
 import org.slf4j.Logger;
@@ -44,6 +43,8 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 
 	private final String streamUrl;
 
+	private final String topic;
+
 	private final WebClient webClient;
 
 	private final MeterRegistry meterRegistry;
@@ -57,19 +58,22 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 			KafkaTemplate<String, String> kafkaTemplate,
 			ObjectMapper objectMapper,
 			@Value("${pelton.ingest.wikimedia.url:https://stream.wikimedia.org/v2/stream/recentchange}") String streamUrl,
+			@Value("${pelton.kafka.topic.recent-change}") String topic,
 			MeterRegistry meterRegistry) {
-		this(kafkaTemplate, objectMapper, streamUrl, defaultWebClient(), meterRegistry);
+		this(kafkaTemplate, objectMapper, streamUrl, topic, defaultWebClient(), meterRegistry);
 	}
 
 	WikimediaSseIngestAdapter(
 			KafkaTemplate<String, String> kafkaTemplate,
 			ObjectMapper objectMapper,
 			String streamUrl,
+			String topic,
 			WebClient webClient,
 			MeterRegistry meterRegistry) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.streamUrl = streamUrl;
+		this.topic = topic;
 		this.webClient = webClient;
 		this.meterRegistry = meterRegistry;
 	}
@@ -168,7 +172,7 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 			ArticleEdit event = data.toDomain();
 			String key = event.wiki() + ":" + event.title();
 			String value = objectMapper.writeValueAsString(event);
-			kafkaTemplate.send(KafkaTopics.WIKI_RECENTCHANGE_TOPIC, key, value)
+			kafkaTemplate.send(topic, key, value)
 					.whenComplete((result, ex) -> {
 						if (ex != null) {
 							PeltonMeters.ingestPublishFailure(meterRegistry);

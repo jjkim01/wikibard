@@ -71,14 +71,10 @@ public final class PeltonMeters {
 
 	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY);
 
-	private static final List<String> TOPICS = List.of(
-			KafkaTopics.WIKI_RECENTCHANGE_TOPIC,
-			KafkaTopics.BURST_SUMMARY_TOPIC);
-
 	private PeltonMeters() {
 	}
 
-	public static void register(MeterRegistry registry) {
+	public static void register(MeterRegistry registry, List<String> topics) {
 		for (String result : OUTCOMES) {
 			Counter.builder(SUMMARY_OUTCOME).tag(TAG_RESULT, result).register(registry);
 		}
@@ -95,7 +91,7 @@ public final class PeltonMeters {
 		for (String operation : HISTORY_OPERATIONS) {
 			Counter.builder(HISTORY_WRITE_FAILURES).tag(TAG_OPERATION, operation).register(registry);
 		}
-		for (String topic : TOPICS) {
+		for (String topic : topics) {
 			Counter.builder(KAFKA_DELIVERY_FAILURES).tag(TAG_TOPIC, topic).register(registry);
 			Counter.builder(KAFKA_DLT).tag(TAG_TOPIC, topic).register(registry);
 		}
@@ -154,10 +150,10 @@ public final class PeltonMeters {
 	}
 
 	private static void incrementKnownTopic(MeterRegistry registry, String name, String topic) {
-		if (!TOPICS.contains(topic)) {
-			return;
+		Counter registered = registry.find(name).tag(TAG_TOPIC, topic).counter();
+		if (registered != null) {
+			registered.increment();
 		}
-		registry.counter(name, TAG_TOPIC, topic).increment();
 	}
 
 }

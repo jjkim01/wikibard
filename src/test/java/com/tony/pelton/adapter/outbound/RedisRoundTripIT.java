@@ -1,10 +1,10 @@
 package com.tony.pelton.adapter.outbound;
 
-import com.tony.pelton.core.model.WikimediaChangeEvent;
-import com.tony.pelton.core.service.WikimediaStreamService;
+import com.tony.pelton.core.model.ArticleEdit;
+import com.tony.pelton.core.service.EditBurstDetectionService;
 import com.tony.pelton.support.CountingStringRedisTemplate;
 import com.tony.pelton.support.MutableClock;
-import com.tony.pelton.support.NoopNotificationPort;
+import com.tony.pelton.support.NoopBurstNotificationPort;
 import com.tony.pelton.support.RecordingBurstHistoryPort;
 import com.tony.pelton.support.RecordingBurstSummaryUseCase;
 import com.tony.pelton.support.TestcontainersConfiguration;
@@ -44,23 +44,23 @@ class RedisRoundTripIT {
 
 	private StringRedisTemplate stats;
 
-	private WikimediaStreamService service;
+	private EditBurstDetectionService service;
 
 	@BeforeEach
 	void setUp() {
 		redis = new CountingStringRedisTemplate(connectionFactory);
 		stats = new StringRedisTemplate(connectionFactory);
 		stats.afterPropertiesSet();
-		service = new WikimediaStreamService(
+		service = new EditBurstDetectionService(
 				new RedisWindowStateAdapter(redis),
 				new RedisCooldownAdapter(redis),
-				new NoopNotificationPort(),
+				new NoopBurstNotificationPort(),
 				new RecordingBurstHistoryPort(),
 				new RecordingBurstSummaryUseCase(),
 				event -> {
 				},
 				new MutableClock(Instant.parse("2026-11-14T00:00:00Z")));
-		service.process(edit("warmup-" + UUID.randomUUID(), "ann", false, "warmup"));
+		service.detect(edit("warmup-" + UUID.randomUUID(), "ann", false, "warmup"));
 		new RedisCooldownAdapter(redis).tryAcquire("wiki:burst:cooldown:warmup:" + UUID.randomUUID(), 0L, 300_000L);
 		redis.reset();
 	}
@@ -78,27 +78,27 @@ class RedisRoundTripIT {
 	@Test
 	void countsRoundTripsForTheEditThatOpensABurst() {
 		String title = title();
-		service.process(edit(title, "ann", false, "c-1"));
-		service.process(edit(title, "bea", false, "c-2"));
+		service.detect(edit(title, "ann", false, "c-1"));
+		service.detect(edit(title, "bea", false, "c-2"));
 		assertRoundTrips("c", 2, edit(title, "ann", false, "c-3"));
 	}
 
 	@Test
 	void countsRoundTripsForAnEditDuringCooldown() {
 		String title = title();
-		service.process(edit(title, "ann", false, "d-1"));
-		service.process(edit(title, "bea", false, "d-2"));
-		service.process(edit(title, "ann", false, "d-3"));
+		service.detect(edit(title, "ann", false, "d-1"));
+		service.detect(edit(title, "bea", false, "d-2"));
+		service.detect(edit(title, "ann", false, "d-3"));
 		assertRoundTrips("d", 2, edit(title, "bea", false, "d-4"));
 	}
 
-	private void assertRoundTrips(String scenario, int expected, WikimediaChangeEvent event) {
+	private void assertRoundTrips(String scenario, int expected, ArticleEdit event) {
 		stats.execute((RedisCallback<Object>) connection -> {
 			connection.execute("CONFIG", "RESETSTAT".getBytes(StandardCharsets.UTF_8));
 			return null;
 		});
 		redis.reset();
-		service.process(event);
+		service.detect(event);
 		int count = redis.count();
 		log.info("[REDIS-ROUNDTRIP] scenario={} count={}", scenario, count);
 		assertEquals(expected, count);
@@ -118,8 +118,8 @@ class RedisRoundTripIT {
 		return "RoundTrip-" + UUID.randomUUID();
 	}
 
-	private static WikimediaChangeEvent edit(String title, String user, boolean bot, String eventId) {
-		return new WikimediaChangeEvent(eventId, "enwiki", title, user, bot, Instant.parse("2026-11-14T00:00:00Z"), "요약", 0, "edit", "https://en.wikipedia.org/wiki/" + title);
+	private static ArticleEdit edit(String title, String user, boolean bot, String eventId) {
+		return new ArticleEdit(eventId, "enwiki", title, user, bot, Instant.parse("2026-11-14T00:00:00Z"), "요약", 0, "edit", "https://en.wikipedia.org/wiki/" + title);
 	}
 
 }

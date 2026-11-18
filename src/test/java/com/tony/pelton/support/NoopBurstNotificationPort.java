@@ -1,9 +1,9 @@
 package com.tony.pelton.support;
 
 import com.tony.pelton.core.model.BurstAlert;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 
-public class NoopNotificationPort implements NotificationPort {
+public class NoopBurstNotificationPort implements BurstNotificationPort {
 
 	@Override
 	public void sendBurst(BurstAlert alert) {

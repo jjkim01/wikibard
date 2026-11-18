@@ -3,7 +3,7 @@ package com.tony.pelton.core.model;
 import java.time.Instant;
 
 /**
- * 위키피디아 실시간 문서 편집 이벤트.
+ * 위키 문서 편집 한 건. 코어가 아는 편집의 모양이며, 수집 경로(스트림 형식)와 무관하다.
  *
  * @param eventId   이벤트 식별자
  * @param wiki      위키 식별자 (예: enwiki)
@@ -16,7 +16,7 @@ import java.time.Instant;
  * @param type      변경 종류 (edit, new 등)
  * @param url       문서 주소
  */
-public record WikimediaChangeEvent(
+public record ArticleEdit(
 		String eventId,
 		String wiki,
 		String title,

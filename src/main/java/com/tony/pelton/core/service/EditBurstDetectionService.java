@@ -4,13 +4,13 @@ import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
-import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.core.port.out.WindowCounts;
 import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
@@ -24,7 +24,7 @@ import java.util.UUID;
  * 여러 언어판이 같은 제목을 고치면 글로벌 속보로 구분하고, 사람 편집이 없는 봇 작업은 알리지 않는다.
  * 임계값 이후 5분은 재알림을 막는다.
  */
-public final class WikimediaStreamService implements WikimediaStreamUseCase {
+public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 
 	static final long WINDOW_MILLIS = 300_000L;
 
@@ -38,7 +38,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final CooldownPort cooldownPort;
 
-	private final NotificationPort notificationPort;
+	private final BurstNotificationPort notificationPort;
 
 	private final BurstHistoryPort burstHistoryPort;
 
@@ -48,10 +48,10 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 
 	private final Clock clock;
 
-	public WikimediaStreamService(
+	public EditBurstDetectionService(
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,
-			NotificationPort notificationPort,
+			BurstNotificationPort notificationPort,
 			BurstHistoryPort burstHistoryPort,
 			BurstSummaryUseCase burstSummaryUseCase,
 			EditBroadcastPort editBroadcastPort,
@@ -66,7 +66,7 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 	}
 
 	@Override
-	public void process(WikimediaChangeEvent event) {
+	public void detect(ArticleEdit event) {
 		editBroadcastPort.broadcast(event);
 		if (event.wiki() == null || event.title() == null) {
 			return;
@@ -126,27 +126,27 @@ public final class WikimediaStreamService implements WikimediaStreamUseCase {
 		return "[ℹ️ 위키 속보]";
 	}
 
-	private static String cooldownKey(WikimediaChangeEvent event) {
+	private static String cooldownKey(ArticleEdit event) {
 		return "wiki:burst:cooldown:" + event.wiki() + ":" + event.title();
 	}
 
-	private static String windowKey(WikimediaChangeEvent event) {
+	private static String windowKey(ArticleEdit event) {
 		return "wiki:burst:" + event.wiki() + ":" + event.title();
 	}
 
-	private static String botWindowKey(WikimediaChangeEvent event) {
+	private static String botWindowKey(ArticleEdit event) {
 		return "wiki:burst:bot:" + event.wiki() + ":" + event.title();
 	}
 
-	private static String userWindowKey(WikimediaChangeEvent event) {
+	private static String userWindowKey(ArticleEdit event) {
 		return "wiki:burst:users:" + event.wiki() + ":" + event.title();
 	}
 
-	private static String globalWindowKey(WikimediaChangeEvent event) {
+	private static String globalWindowKey(ArticleEdit event) {
 		return "wiki:burst:global:" + event.title();
 	}
 
-	private static String memberOf(WikimediaChangeEvent event, long now) {
+	private static String memberOf(ArticleEdit event, long now) {
 		if (event.eventId() != null) {
 			return event.eventId();
 		}

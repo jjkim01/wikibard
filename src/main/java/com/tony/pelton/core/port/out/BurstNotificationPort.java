@@ -5,7 +5,7 @@ import com.tony.pelton.core.model.BurstAlert;
 /**
  * 감지한 속보와 그 요약 진행 상황을 외부 채널로 알리는 아웃바운드 포트.
  */
-public interface NotificationPort {
+public interface BurstNotificationPort {
 
 	void sendBurst(BurstAlert alert);
 

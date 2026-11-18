@@ -2,8 +2,8 @@ package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.support.KafkaTopics;
 import com.tony.pelton.adapter.support.PeltonMeters;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
-import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.model.ArticleEdit;
+import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
@@ -13,33 +13,33 @@ import io.micrometer.core.instrument.MeterRegistry;
 @Component
 public class WikimediaKafkaConsumer {
 
-	private final WikimediaStreamUseCase wikimediaStreamUseCase;
+	private final DetectEditBurstUseCase detectEditBurstUseCase;
 
 	private final ObjectMapper objectMapper;
 
 	private final MeterRegistry meterRegistry;
 
 	public WikimediaKafkaConsumer(
-			WikimediaStreamUseCase wikimediaStreamUseCase,
+			DetectEditBurstUseCase detectEditBurstUseCase,
 			ObjectMapper objectMapper,
 			MeterRegistry meterRegistry) {
-		this.wikimediaStreamUseCase = wikimediaStreamUseCase;
+		this.detectEditBurstUseCase = detectEditBurstUseCase;
 		this.objectMapper = objectMapper;
 		this.meterRegistry = meterRegistry;
 	}
 
 	@KafkaListener(topics = KafkaTopics.WIKI_RECENTCHANGE_TOPIC, groupId = "pelton-group")
 	public void consume(String payload) {
-		WikimediaChangeEvent event = objectMapper.readValue(payload, WikimediaChangeEvent.class);
+		ArticleEdit event = objectMapper.readValue(payload, ArticleEdit.class);
 		if (!isArticleChange(event)) {
 			PeltonMeters.consume(meterRegistry, PeltonMeters.SKIPPED);
 			return;
 		}
-		wikimediaStreamUseCase.process(event);
+		detectEditBurstUseCase.detect(event);
 		PeltonMeters.consume(meterRegistry, PeltonMeters.ARTICLE);
 	}
 
-	private static boolean isArticleChange(WikimediaChangeEvent event) {
+	private static boolean isArticleChange(ArticleEdit event) {
 		if (event.namespace() == null || event.namespace() != 0) {
 			return false;
 		}

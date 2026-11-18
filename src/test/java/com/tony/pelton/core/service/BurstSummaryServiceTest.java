@@ -5,7 +5,7 @@ import com.tony.pelton.core.model.BurstSummaryReport;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.SummaryOutcome;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import com.tony.pelton.support.MutableClock;
 import com.tony.pelton.support.RecordingBurstHistoryPort;
@@ -37,7 +37,7 @@ class BurstSummaryServiceTest {
 
 	private final MutableClock clock = new MutableClock(Instant.parse("2026-11-14T00:00:00Z"));
 
-	private final NotificationPort notifications = new NotificationPort() {
+	private final BurstNotificationPort notifications = new BurstNotificationPort() {
 		@Override
 		public void sendBurst(BurstAlert alert) {
 		}

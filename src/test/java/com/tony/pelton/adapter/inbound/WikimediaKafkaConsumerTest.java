@@ -1,7 +1,7 @@
 package com.tony.pelton.adapter.inbound;
 
 import com.tony.pelton.adapter.support.PeltonMeters;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.model.ArticleEdit;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import tools.jackson.core.JacksonException;
@@ -32,7 +32,7 @@ class WikimediaKafkaConsumerTest {
 	void ignoresEventsThatAreNotArticleEdits() throws Exception {
 		AtomicInteger calls = new AtomicInteger();
 		WikimediaKafkaConsumer consumer = consumer(calls);
-		WikimediaChangeEvent talk = new WikimediaChangeEvent(
+		ArticleEdit talk = new ArticleEdit(
 				"1",
 				"enwiki",
 				"Talk:Pelton",
@@ -54,7 +54,7 @@ class WikimediaKafkaConsumerTest {
 	void countsAnArticleEditAfterTheCoreAcceptsIt() throws Exception {
 		AtomicInteger calls = new AtomicInteger();
 		WikimediaKafkaConsumer consumer = consumer(calls);
-		WikimediaChangeEvent article = new WikimediaChangeEvent(
+		ArticleEdit article = new ArticleEdit(
 				"1",
 				"enwiki",
 				"Pelton",

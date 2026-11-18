@@ -6,7 +6,7 @@ import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import com.tony.pelton.core.service.BurstSummaryService;
 import com.tony.pelton.support.RecordingBurstHistoryPort;
@@ -167,7 +167,7 @@ class BurstSummaryKafkaConsumerTest {
 			ArticleSummaryPort summaries,
 			Update update,
 			List<String> statuses) {
-		NotificationPort notifications = new NotificationPort() {
+		BurstNotificationPort notifications = new BurstNotificationPort() {
 			@Override
 			public void sendBurst(BurstAlert alert) {
 			}

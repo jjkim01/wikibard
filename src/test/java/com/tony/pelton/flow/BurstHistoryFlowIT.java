@@ -4,8 +4,8 @@ import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.SummaryOutcome;
 import com.tony.pelton.core.model.SummaryStatus;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
-import com.tony.pelton.core.port.in.WikimediaStreamUseCase;
+import com.tony.pelton.core.model.ArticleEdit;
+import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
@@ -42,7 +42,7 @@ class BurstHistoryFlowIT {
 	private ArticleSummaryPort articleSummaryPort;
 
 	@Autowired
-	private WikimediaStreamUseCase wikimediaStreamUseCase;
+	private DetectEditBurstUseCase detectEditBurstUseCase;
 
 	@Autowired
 	private BurstHistoryPort burstHistoryPort;
@@ -54,7 +54,7 @@ class BurstHistoryFlowIT {
 				.thenReturn(new ArticleSummaryResult("원인\n전말", 900L));
 
 		for (int i = 0; i < 3; i++) {
-			wikimediaStreamUseCase.process(edit(title, i % 2 == 0 ? "editor-a" : "editor-b", "flow-" + title + i));
+			detectEditBurstUseCase.detect(edit(title, i % 2 == 0 ? "editor-a" : "editor-b", "flow-" + title + i));
 		}
 
 		BurstHistory completed = BurstHistoryAwait.awaitTitle(burstHistoryPort, title, SummaryStatus.COMPLETED);
@@ -69,8 +69,8 @@ class BurstHistoryFlowIT {
 		assertNotNull(completed.summarizedAt());
 	}
 
-	private static WikimediaChangeEvent edit(String title, String user, String eventId) {
-		return new WikimediaChangeEvent(
+	private static ArticleEdit edit(String title, String user, String eventId) {
+		return new ArticleEdit(
 				eventId, "enwiki", title, user, false, Instant.now(), "요약", 0, "edit",
 				"https://en.wikipedia.org/wiki/" + title);
 	}

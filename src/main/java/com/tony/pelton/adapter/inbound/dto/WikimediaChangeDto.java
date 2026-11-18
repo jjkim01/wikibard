@@ -2,7 +2,7 @@ package com.tony.pelton.adapter.inbound.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.model.ArticleEdit;
 
 import java.time.Instant;
 
@@ -33,8 +33,8 @@ public record WikimediaChangeDto(
 	) {
 	}
 
-	public WikimediaChangeEvent toDomain() {
-		return new WikimediaChangeEvent(
+	public ArticleEdit toDomain() {
+		return new ArticleEdit(
 				resolveEventId(),
 				wiki,
 				title,

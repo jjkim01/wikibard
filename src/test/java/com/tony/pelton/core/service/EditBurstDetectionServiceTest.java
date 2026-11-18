@@ -5,8 +5,8 @@ import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.SummaryStatus;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.model.ArticleEdit;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.support.InMemoryCooldownAdapter;
 import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.MutableClock;
@@ -25,34 +25,34 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class WikimediaStreamServiceTest {
+class EditBurstDetectionServiceTest {
 
 	private static final Instant START = Instant.parse("2026-11-14T00:00:00Z");
 
-	private WikimediaStreamService service;
+	private EditBurstDetectionService service;
 
-	private RecordingNotificationPort notifications;
+	private RecordingBurstNotificationPort notifications;
 
 	private MutableClock clock;
 
-	private final List<WikimediaChangeEvent> broadcasts = new ArrayList<>();
+	private final List<ArticleEdit> broadcasts = new ArrayList<>();
 
 	private final RecordingBurstHistoryPort history = new RecordingBurstHistoryPort();
 
 	@BeforeEach
 	void setUp() {
-		notifications = new RecordingNotificationPort();
+		notifications = new RecordingBurstNotificationPort();
 		clock = new MutableClock(START);
-		service = new WikimediaStreamService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, new RecordingBurstSummaryUseCase(), broadcasts::add, clock);
+		service = new EditBurstDetectionService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, new RecordingBurstSummaryUseCase(), broadcasts::add, clock);
 	}
 
 	@Test
 	void broadcastsEveryProcessedEditToTheLiveView() {
-		WikimediaChangeEvent first = edit("enwiki", "Pelton", "editor-a", false, "edit-1");
-		WikimediaChangeEvent second = edit("enwiki", "Pelton", "editor-b", false, "edit-2");
+		ArticleEdit first = edit("enwiki", "Pelton", "editor-a", false, "edit-1");
+		ArticleEdit second = edit("enwiki", "Pelton", "editor-b", false, "edit-2");
 
-		service.process(first);
-		service.process(second);
+		service.detect(first);
+		service.detect(second);
 
 		assertEquals(List.of(first, second), broadcasts);
 	}
@@ -60,14 +60,14 @@ class WikimediaStreamServiceTest {
 	@Test
 	void tiesTheAlertAndTheSummaryTaskToTheSameBurstId() {
 		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
-		WikimediaStreamService identifying = new WikimediaStreamService(
+		EditBurstDetectionService identifying = new EditBurstDetectionService(
 				new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, summaryUseCase,
 				event -> {
 				}, clock);
 
-		identifying.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		identifying.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
-		identifying.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+		identifying.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		identifying.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		identifying.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertNotNull(summaryUseCase.enqueued().get(0).burstId());
 		assertEquals(notifications.alerts.get(0).burstId(), summaryUseCase.enqueued().get(0).burstId());
@@ -75,9 +75,9 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void recordsADetectedBurstAsPendingBeforeItIsAnnounced() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", true, "en-2"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", true, "en-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertEquals(1, history.detected().size());
 		BurstHistory recorded = history.detected().get(0);
@@ -96,18 +96,18 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void recordsNothingBelowTheThreshold() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
 
 		assertTrue(history.detected().isEmpty());
 	}
 
 	@Test
 	void recordsAGlobalBurstWithItsLanguageCount() {
-		service.process(edit("frwiki", "Pelton", "editor-fr", false, "fr-1"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+		service.detect(edit("frwiki", "Pelton", "editor-fr", false, "fr-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertEquals(BurstLevel.GLOBAL, history.detected().get(0).level());
 		assertEquals(2L, history.detected().get(0).activeWikiCount());
@@ -116,7 +116,7 @@ class WikimediaStreamServiceTest {
 	@Test
 	void sendsOneAlertWhenTenEditsArriveWithinFiveMinutes() {
 		for (int i = 0; i < 10; i++) {
-			service.process(edit("enwiki", "Pelton", i < 5 ? "editor-a" : "editor-b", false, "edit-" + i));
+			service.detect(edit("enwiki", "Pelton", i < 5 ? "editor-a" : "editor-b", false, "edit-" + i));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -125,7 +125,7 @@ class WikimediaStreamServiceTest {
 	@Test
 	void doesNotAlertWhenSingleUserEditsTenTimes() {
 		for (int i = 0; i < 10; i++) {
-			service.process(edit("enwiki", "Pelton", "editor", false, "edit-" + i));
+			service.detect(edit("enwiki", "Pelton", "editor", false, "edit-" + i));
 		}
 
 		assertTrue(notifications.messages.isEmpty());
@@ -134,7 +134,7 @@ class WikimediaStreamServiceTest {
 	@Test
 	void sendsOneAlertWhenTenEditsFromMultipleUsersArrive() {
 		for (int i = 0; i < 10; i++) {
-			service.process(edit("enwiki", "Pelton", i % 2 == 0 ? "editor-a" : "editor-b", false, "edit-" + i));
+			service.detect(edit("enwiki", "Pelton", i % 2 == 0 ? "editor-a" : "editor-b", false, "edit-" + i));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -142,62 +142,62 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void doesNotAlertBelowThreshold() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "below-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "below-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "below-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "below-2"));
 
 		assertTrue(notifications.messages.isEmpty());
 	}
 
 	@Test
 	void alertsExactlyWhenTheThirdEditArrives() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "arrive-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "arrive-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "arrive-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "arrive-2"));
 		assertEquals(0, notifications.messages.size());
 
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "arrive-3"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "arrive-3"));
 
 		assertEquals(1, notifications.messages.size());
 	}
 
 	@Test
 	void stillCountsAnEditExactlyFiveMinutesOld() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "exact-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "exact-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "exact-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "exact-2"));
 		clock.advance(Duration.ofMinutes(5));
 
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "exact-3"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "exact-3"));
 
 		assertEquals(1, notifications.messages.size());
 	}
 
 	@Test
 	void dropsEditsOlderThanFiveMinutes() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "stale-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "stale-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "stale-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "stale-2"));
 		clock.advance(Duration.ofMillis(300_001));
 
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "stale-3"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "stale-3"));
 
 		assertTrue(notifications.messages.isEmpty());
 	}
 
 	@Test
 	void suppressesRealertDuringCooldownAndRealertsAfterIt() {
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "cool-2"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-3"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "cool-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "cool-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "cool-3"));
 		assertEquals(1, notifications.messages.size());
 
 		clock.advance(Duration.ofMinutes(4).plusSeconds(59));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-4"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "cool-5"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-6"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "cool-4"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "cool-5"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "cool-6"));
 		assertEquals(1, notifications.messages.size());
 
 		clock.advance(Duration.ofSeconds(1));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-7"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "cool-8"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "cool-9"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "cool-7"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "cool-8"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "cool-9"));
 
 		assertEquals(2, notifications.messages.size());
 	}
@@ -205,7 +205,7 @@ class WikimediaStreamServiceTest {
 	@Test
 	void suppressesDuplicateAlertsDuringCooldown() {
 		for (int i = 0; i < 15; i++) {
-			service.process(edit("enwiki", "Pelton", i % 2 == 0 ? "editor-a" : "editor-b", false, "edit-" + i));
+			service.detect(edit("enwiki", "Pelton", i % 2 == 0 ? "editor-a" : "editor-b", false, "edit-" + i));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -215,10 +215,10 @@ class WikimediaStreamServiceTest {
 	void countsBotAndHumanEdits() {
 		String url = "https://ko.wikipedia.org/wiki/손흥민";
 		for (int i = 0; i < 2; i++) {
-			service.process(edit("kowiki", "손흥민", "편집봇", true, "bot-" + i));
+			service.detect(edit("kowiki", "손흥민", "편집봇", true, "bot-" + i));
 		}
 		for (int i = 0; i < 8; i++) {
-			service.process(edit("kowiki", "손흥민", "축구팬", false, "human-" + i, url));
+			service.detect(edit("kowiki", "손흥민", "축구팬", false, "human-" + i, url));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -231,10 +231,10 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void sendsGlobalAlertWhenTheSameTitleBurstsAcrossWikis() {
-		service.process(edit("frwiki", "Pelton", "editor-fr", false, "fr-1"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		service.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
-		service.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+		service.detect(edit("frwiki", "Pelton", "editor-fr", false, "fr-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
@@ -248,7 +248,7 @@ class WikimediaStreamServiceTest {
 		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
 		List<BurstTask> tasks = summaryUseCase.enqueued();
 		List<String> summaries = new ArrayList<>();
-		NotificationPort recording = new NotificationPort() {
+		BurstNotificationPort recording = new BurstNotificationPort() {
 			@Override
 			public void sendBurst(BurstAlert alert) {
 				summaries.add(alert.stats());
@@ -262,7 +262,7 @@ class WikimediaStreamServiceTest {
 			public void updateStatus(String wiki, String title, String status) {
 			}
 		};
-		WikimediaStreamService summarizing = new WikimediaStreamService(
+		EditBurstDetectionService summarizing = new EditBurstDetectionService(
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
@@ -272,9 +272,9 @@ class WikimediaStreamServiceTest {
 				},
 				Clock.systemUTC());
 
-		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
-		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+		summarizing.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		summarizing.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		summarizing.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertEquals(1, tasks.size());
 		assertEquals("enwiki", tasks.get(0).wiki());
@@ -291,7 +291,7 @@ class WikimediaStreamServiceTest {
 		List<BurstTask> tasks = summaryUseCase.enqueued();
 		List<String> immediate = new ArrayList<>();
 		List<String> updates = new ArrayList<>();
-		NotificationPort recording = new NotificationPort() {
+		BurstNotificationPort recording = new BurstNotificationPort() {
 			@Override
 			public void sendBurst(BurstAlert alert) {
 				immediate.add(alert.stats());
@@ -306,7 +306,7 @@ class WikimediaStreamServiceTest {
 			public void updateStatus(String wiki, String title, String status) {
 			}
 		};
-		WikimediaStreamService summarizing = new WikimediaStreamService(
+		EditBurstDetectionService summarizing = new EditBurstDetectionService(
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
@@ -316,9 +316,9 @@ class WikimediaStreamServiceTest {
 				},
 				Clock.systemUTC());
 
-		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
-		summarizing.process(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
-		summarizing.process(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+		summarizing.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		summarizing.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		summarizing.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
 		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", immediate.get(0));
 		assertEquals(1, tasks.size());
@@ -327,25 +327,25 @@ class WikimediaStreamServiceTest {
 
 	@Test
 	void doesNotAlertWhenOnlyBotsEdit() {
-		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-1"));
-		service.process(edit("enwiki", "Pelton", "bot-b", true, "bot-2"));
-		service.process(edit("enwiki", "Pelton", "bot-a", true, "bot-3"));
+		service.detect(edit("enwiki", "Pelton", "bot-a", true, "bot-1"));
+		service.detect(edit("enwiki", "Pelton", "bot-b", true, "bot-2"));
+		service.detect(edit("enwiki", "Pelton", "bot-a", true, "bot-3"));
 
 		assertTrue(notifications.messages.isEmpty());
 	}
 
-	private static WikimediaChangeEvent edit(String wiki, String title, String user, boolean bot, String eventId) {
+	private static ArticleEdit edit(String wiki, String title, String user, boolean bot, String eventId) {
 		return edit(wiki, title, user, bot, eventId, "https://example.org/wiki/" + title);
 	}
 
-	private static WikimediaChangeEvent edit(
+	private static ArticleEdit edit(
 			String wiki,
 			String title,
 			String user,
 			boolean bot,
 			String eventId,
 			String url) {
-		return new WikimediaChangeEvent(
+		return new ArticleEdit(
 				eventId,
 				wiki,
 				title,
@@ -358,7 +358,7 @@ class WikimediaStreamServiceTest {
 				url);
 	}
 
-	private static final class RecordingNotificationPort implements NotificationPort {
+	private static final class RecordingBurstNotificationPort implements BurstNotificationPort {
 
 		private final List<String> messages = new ArrayList<>();
 

@@ -8,7 +8,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -21,7 +21,7 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 
 	private final ArticleSummaryPort articleSummaryPort;
 
-	private final NotificationPort notificationPort;
+	private final BurstNotificationPort notificationPort;
 
 	private final BurstTaskPublishPort burstTaskPublishPort;
 
@@ -31,7 +31,7 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 
 	public BurstSummaryService(
 			ArticleSummaryPort articleSummaryPort,
-			NotificationPort notificationPort,
+			BurstNotificationPort notificationPort,
 			BurstTaskPublishPort burstTaskPublishPort,
 			BurstHistoryPort burstHistoryPort,
 			Clock clock) {

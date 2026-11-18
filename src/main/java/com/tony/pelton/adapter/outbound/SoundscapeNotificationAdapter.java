@@ -2,7 +2,7 @@ package com.tony.pelton.adapter.outbound;
 
 import com.tony.pelton.adapter.sse.SoundscapeSseBroadcaster;
 import com.tony.pelton.core.model.BurstAlert;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 import java.util.Locale;
 
 @Component
-public class SoundscapeNotificationAdapter implements NotificationPort {
+public class SoundscapeNotificationAdapter implements BurstNotificationPort {
 
 	private static final Logger log = LoggerFactory.getLogger(SoundscapeNotificationAdapter.class);
 

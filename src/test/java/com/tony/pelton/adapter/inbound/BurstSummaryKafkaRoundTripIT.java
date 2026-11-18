@@ -8,7 +8,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
-import com.tony.pelton.core.port.out.NotificationPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.support.BurstHistoryAwait;
 import com.tony.pelton.support.PostgresContainerConfiguration;
 import com.tony.pelton.support.TestcontainersConfiguration;
@@ -41,7 +41,7 @@ class BurstSummaryKafkaRoundTripIT {
 	private ArticleSummaryPort articleSummaryPort;
 
 	@MockitoBean
-	private NotificationPort notificationPort;
+	private BurstNotificationPort notificationPort;
 
 	@Autowired
 	private BurstTaskPublishPort burstTaskPublishPort;

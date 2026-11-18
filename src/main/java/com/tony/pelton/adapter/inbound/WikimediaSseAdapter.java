@@ -3,7 +3,7 @@ package com.tony.pelton.adapter.inbound;
 import com.tony.pelton.adapter.inbound.dto.WikimediaChangeDto;
 import com.tony.pelton.adapter.support.KafkaTopics;
 import com.tony.pelton.adapter.support.PeltonMeters;
-import com.tony.pelton.core.model.WikimediaChangeEvent;
+import com.tony.pelton.core.model.ArticleEdit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -166,7 +166,7 @@ public class WikimediaSseAdapter implements CommandLineRunner {
 				remember(sse);
 				return;
 			}
-			WikimediaChangeEvent event = data.toDomain();
+			ArticleEdit event = data.toDomain();
 			String key = event.wiki() + ":" + event.title();
 			String value = objectMapper.writeValueAsString(event);
 			kafkaTemplate.send(KafkaTopics.WIKI_RECENTCHANGE_TOPIC, key, value)

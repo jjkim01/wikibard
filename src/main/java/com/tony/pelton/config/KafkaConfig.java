@@ -1,6 +1,6 @@
 package com.tony.pelton.config;
 
-import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.shared.KafkaTopics;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

@@ -1,16 +1,16 @@
 package com.tony.pelton.core.service;
 
+import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
-import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
+import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
-import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.core.port.out.WindowCounts;
 import com.tony.pelton.core.port.out.WindowObservation;
 import com.tony.pelton.core.port.out.WindowStateStorePort;

@@ -1,6 +1,6 @@
 package com.tony.pelton.config;
 
-import com.tony.pelton.adapter.support.KafkaTopics;
+import com.tony.pelton.adapter.shared.KafkaTopics;
 import org.junit.jupiter.api.Test;
 import org.springframework.util.backoff.BackOffExecution;
 

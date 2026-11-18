@@ -1,10 +1,10 @@
 package com.tony.pelton.flow;
 
+import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.SummaryOutcome;
 import com.tony.pelton.core.model.SummaryStatus;
-import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;

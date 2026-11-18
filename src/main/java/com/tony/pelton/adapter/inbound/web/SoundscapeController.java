@@ -1,6 +1,6 @@
 package com.tony.pelton.adapter.inbound.web;
 
-import com.tony.pelton.adapter.sse.SoundscapeSseBroadcaster;
+import com.tony.pelton.adapter.shared.SoundscapeSseBroadcaster;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import org.springframework.http.MediaType;

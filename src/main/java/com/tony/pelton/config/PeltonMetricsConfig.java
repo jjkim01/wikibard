@@ -1,6 +1,6 @@
 package com.tony.pelton.config;
 
-import com.tony.pelton.adapter.support.PeltonMeters;
+import com.tony.pelton.adapter.shared.PeltonMeters;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

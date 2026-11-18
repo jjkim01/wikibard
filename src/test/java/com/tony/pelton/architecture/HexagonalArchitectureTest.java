@@ -7,6 +7,7 @@ import com.tngtech.archunit.lang.ArchRule;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
 @AnalyzeClasses(packages = "com.tony.pelton", importOptions = ImportOption.DoNotIncludeTests.class)
 class HexagonalArchitectureTest {
@@ -32,8 +33,24 @@ class HexagonalArchitectureTest {
 			.should().dependOnClassesThat().resideInAPackage("com.tony.pelton.adapter.inbound..");
 
 	@ArchTest
-	static final ArchRule inboundAdaptersCallCoreThroughInboundPorts = noClasses()
-			.that().resideInAPackage("com.tony.pelton.adapter.inbound..")
+	static final ArchRule adaptersTalkToCoreOnlyThroughPorts = noClasses()
+			.that().resideInAPackage("com.tony.pelton.adapter..")
 			.should().dependOnClassesThat().resideInAPackage("com.tony.pelton.core.service..");
+
+	@ArchTest
+	static final ArchRule sharedAdapterCodeDependsOnNeitherInboundNorOutbound = noClasses()
+			.that().resideInAPackage("com.tony.pelton.adapter.shared..")
+			.should().dependOnClassesThat().resideInAnyPackage(
+					"com.tony.pelton.adapter.inbound..", "com.tony.pelton.adapter.outbound..");
+
+	@ArchTest
+	static final ArchRule outboundTechnologiesAreIndependent = slices()
+			.matching("com.tony.pelton.adapter.outbound.(*)..")
+			.should().notDependOnEachOther();
+
+	@ArchTest
+	static final ArchRule inboundTechnologiesAreIndependent = slices()
+			.matching("com.tony.pelton.adapter.inbound.(*)..")
+			.should().notDependOnEachOther();
 
 }

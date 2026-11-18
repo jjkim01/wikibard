@@ -1,9 +1,9 @@
 package com.tony.pelton.config;
 
-import com.tony.pelton.adapter.inbound.BurstSummaryKafkaConsumer;
-import com.tony.pelton.adapter.inbound.InvalidKafkaPayloadException;
-import com.tony.pelton.adapter.support.KafkaTopics;
-import com.tony.pelton.adapter.support.PeltonMeters;
+import com.tony.pelton.adapter.inbound.kafka.BurstSummaryKafkaListener;
+import com.tony.pelton.adapter.inbound.kafka.InvalidKafkaPayloadException;
+import com.tony.pelton.adapter.shared.KafkaTopics;
+import com.tony.pelton.adapter.shared.PeltonMeters;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +46,7 @@ public class KafkaErrorHandlingConfig {
 	@Bean
 	CommonErrorHandler kafkaErrorHandler(
 			KafkaTemplate<String, String> kafkaTemplate,
-			BurstSummaryKafkaConsumer burstSummaryKafkaConsumer,
+			BurstSummaryKafkaListener burstSummaryKafkaConsumer,
 			MeterRegistry meterRegistry) {
 		DeadLetterPublishingRecoverer deadLetter = new DeadLetterPublishingRecoverer(
 				kafkaTemplate,

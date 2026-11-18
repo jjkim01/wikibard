@@ -1,11 +1,11 @@
 package com.tony.pelton.core.service;
 
+import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.SummaryStatus;
-import com.tony.pelton.core.model.ArticleEdit;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.support.InMemoryCooldownAdapter;
 import com.tony.pelton.support.InMemoryWindowStateAdapter;

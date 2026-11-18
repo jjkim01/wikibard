@@ -7,8 +7,8 @@ import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
-import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
+import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 
 import java.time.Clock;
 import java.time.Instant;

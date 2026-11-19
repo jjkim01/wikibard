@@ -123,7 +123,7 @@ Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으�
 - `spring.kafka.consumer.auto-offset-reset=latest`라서, 그룹에 커밋된 오프셋이 없으면 시작 이후의 메시지만 받습니다.
 - 파싱에 실패한 메시지는 재시도 없이 `.DLT` 토픽으로 보냅니다.
 - 브로커 토픽 복제는 1입니다.
-- `kafkaTemplate.send`가 실패하면 발행 어댑터가 실패한 future를 돌려주고, 코어(`BurstSummaryService.enqueue`)가 카드를 `FAILED`로 두고 통계 문구를 다시 보냅니다. 그 작업은 큐에 남지 않으며, 브라우저의 수동 재시도로 다시 넣습니다.
+- `kafkaTemplate.send`가 실패하면 발행 어댑터가 실패한 future를 돌려주고, 릴레이(3.8절)가 그 작업을 아웃박스에 남긴 채 다음 회차에 다시 발행합니다. 카드를 `FAILED`로 두고 통계 문구로 확정하는 것은 아웃박스에 저장하지 못했을 때(`BurstSummaryService.enqueue`, `EditBurstDetectionService`)입니다.
 
 컨슈머는 작업을 읽어 큐 대기를 기록하고 `BurstSummaryUseCase.summarize`를 부릅니다. 서비스는 `updateStatus(..., "PROCESSING")`을 보내고 이력에 시도를 기록한 뒤 `ArticleSummaryPort.summarize`를 한 번 호출합니다. 결과가 비면 바로 `task.stats()`로 `updateSummary`합니다. 모델 호출이 예외면 에러 핸들러가 2초 뒤 1회 재시도하고, 소진되면 DLT에 발행한 뒤 `fallBackToStats`로 `updateSummary(stats, 0)`과 이력 확정을 합니다. 요약 1회는 계산상 최대 약 21초(위키 3초 × 2 + LLM 15초)이고, 한 작업의 점유 시간은 계산상 최대 약 44초(21초 × 2 + 2초)입니다. 큐 대기는 `[BURST-TASK-QUEUE] wait=...ms`로, 리비전·diff·LLM 구간은 `[BURST-PERF]`로 남기며, 합계가 5초 이상이면 warn, 아니면 info로 기록합니다. 재시도마다 `[KAFKA-RETRY]`를 남깁니다.
 

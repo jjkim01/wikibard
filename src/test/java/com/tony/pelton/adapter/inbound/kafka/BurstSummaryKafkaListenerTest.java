@@ -9,7 +9,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import com.tony.pelton.core.service.BurstSummaryService;
-import com.tony.pelton.support.InMemoryBurstTaskOutboxPort;
+import com.tony.pelton.support.InMemoryBurstTaskOutboxAdapter;
 import com.tony.pelton.support.RecordingBurstHistoryPort;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.Counter;
@@ -21,7 +21,6 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -185,7 +184,7 @@ class BurstSummaryKafkaListenerTest {
 		};
 		registry = new SimpleMeterRegistry();
 		BurstSummaryUseCase useCase = new BurstSummaryService(
-				summaries, notifications, new InMemoryBurstTaskOutboxPort(),
+				summaries, notifications, new InMemoryBurstTaskOutboxAdapter(),
 				new RecordingBurstHistoryPort(), Clock.systemUTC());
 		return new BurstSummaryKafkaListener(json, useCase, Clock.systemUTC(), registry);
 	}

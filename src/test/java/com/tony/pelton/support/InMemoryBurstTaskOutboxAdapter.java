@@ -13,7 +13,7 @@ import java.util.Map;
 /**
  * 메모리에서 동작하는 아웃박스. 저장한 이력과 작업을 기록하고, 발행 대기 목록을 저장 순서대로 돌려준다.
  */
-public class InMemoryBurstTaskOutboxPort implements BurstTaskOutboxPort {
+public class InMemoryBurstTaskOutboxAdapter implements BurstTaskOutboxPort {
 
 	private final List<BurstHistory> detected = new ArrayList<>();
 

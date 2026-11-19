@@ -4,7 +4,7 @@ import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.OutboxRelayReport;
 import com.tony.pelton.core.model.PendingBurstTask;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
-import com.tony.pelton.support.InMemoryBurstTaskOutboxPort;
+import com.tony.pelton.support.InMemoryBurstTaskOutboxAdapter;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class BurstTaskRelayServiceTest {
 
-	private final InMemoryBurstTaskOutboxPort outbox = new InMemoryBurstTaskOutboxPort();
+	private final InMemoryBurstTaskOutboxAdapter outbox = new InMemoryBurstTaskOutboxAdapter();
 
 	private final List<String> published = new ArrayList<>();
 
@@ -70,7 +70,7 @@ class BurstTaskRelayServiceTest {
 
 	@Test
 	void letsAnOutboxReadFailurePropagateToTheCaller() {
-		InMemoryBurstTaskOutboxPort broken = new InMemoryBurstTaskOutboxPort() {
+		InMemoryBurstTaskOutboxAdapter broken = new InMemoryBurstTaskOutboxAdapter() {
 			@Override
 			public List<PendingBurstTask> findPending(int limit) {
 				throw new IllegalStateException("db down");

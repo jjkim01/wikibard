@@ -7,7 +7,7 @@ import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.SummaryStatus;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
-import com.tony.pelton.support.InMemoryBurstTaskOutboxPort;
+import com.tony.pelton.support.InMemoryBurstTaskOutboxAdapter;
 import com.tony.pelton.support.InMemoryCooldownAdapter;
 import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.MutableClock;
@@ -36,7 +36,7 @@ class EditBurstDetectionServiceTest {
 
 	private final List<ArticleEdit> broadcasts = new ArrayList<>();
 
-	private final InMemoryBurstTaskOutboxPort outbox = new InMemoryBurstTaskOutboxPort();
+	private final InMemoryBurstTaskOutboxAdapter outbox = new InMemoryBurstTaskOutboxAdapter();
 
 	@BeforeEach
 	void setUp() {

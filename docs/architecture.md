@@ -17,15 +17,15 @@ flowchart TD
     KC -->|DetectEditBurstUseCase| CORE[EditBurstDetectionService<br/>순수 Java 코어]
     CORE -->|EditBroadcastPort| BC[SoundscapeSseBroadcaster<br/>adapter.shared]
     CORE <-->|WindowStateStorePort| REDIS[(Redis ZSET<br/>RedisWindowStateAdapter)]
-    CORE -->|BurstHistoryPort.recordDetected| HIST[BurstHistoryJpaAdapter]
-    HIST --> PG[(PostgreSQL<br/>burst_history)]
+    CORE -->|BurstTaskOutboxPort.saveDetected| HIST[BurstTaskOutboxJpaAdapter]
+    HIST --> PG[(PostgreSQL<br/>burst_history + burst_task_outbox)]
     CORE -->|BurstNotificationPort.sendBurst| NOTI[SseBurstNotificationAdapter]
     NOTI -->|burst 이벤트| BC
-    CORE -->|BurstSummaryUseCase.enqueue| SUM[BurstSummaryService]
-    SUM -->|BurstTaskPublishPort| PUB[KafkaBurstTaskPublishAdapter]
+    PG --> RELAY[BurstTaskRelayScheduler<br/>1초 주기, RelayBurstTasksUseCase]
+    RELAY -->|BurstTaskPublishPort| PUB[KafkaBurstTaskPublishAdapter]
     PUB -->|key = wiki:title| T2[(Kafka<br/>wiki-burst-summary<br/>P=1)]
     T2 --> BSC[BurstSummaryKafkaListener<br/>concurrency=1, 실패 시 2초 뒤 1회 재시도, 소진 시 DLT와 통계 폴백]
-    BSC -->|BurstSummaryUseCase| SUM
+    BSC -->|BurstSummaryUseCase| SUM[BurstSummaryService]
     SUM -->|ArticleSummaryPort| AI[SpringAiSummaryAdapter]
     AI -->|revisions + compare| MW[MediaWiki API]
     AI -->|ChatClient| LLM[Groq OpenAI 호환 API]
@@ -72,7 +72,7 @@ flowchart TD
 
 같은 제목이 최근 5분 안에 서로 다른 위키 2곳 이상에서 편집되면 접두어는 `[🚨 위키 글로벌 속보]`, 아니면 `[ℹ️ 위키 속보]`입니다. 글로벌 키의 멤버는 위키 코드이고, 제목 문자열이 같아야 묶입니다.
 
-속보가 확정되면 코어는 `burstId`(UUID)를 만들고, 이력에 요약 대기 행을 남긴 뒤(`BurstHistoryPort.recordDetected`) `BurstNotificationPort.sendBurst(BurstAlert)`로 통계 카드를 보내고, 이어서 `BurstSummaryUseCase.enqueue`로 `BurstTask`를 큐에 넣습니다. 알림은 레벨(`LOCAL`/`GLOBAL`), 위키, 제목을 구조화된 값으로 받으므로 문구를 파싱하지 않습니다. 요약 결과는 이 시점의 알림에 들어가지 않습니다.
+속보가 확정되면 코어는 `burstId`(UUID)를 만들고, 이력의 요약 대기 행과 `BurstTask`를 한 트랜잭션으로 저장한 뒤(`BurstTaskOutboxPort.saveDetected`) `BurstNotificationPort.sendBurst(BurstAlert)`로 통계 카드를 보냅니다. 저장하지 못하면 카드를 `FAILED`로 바꾸고 통계 문구로 확정합니다. `BurstTask`는 아웃박스 릴레이(3.8절)가 큐로 내보냅니다. 알림은 레벨(`LOCAL`/`GLOBAL`), 위키, 제목을 구조화된 값으로 받으므로 문구를 파싱하지 않습니다. 요약 결과는 이 시점의 알림에 들어가지 않습니다.
 
 ### 2.3 Redis 연산
 
@@ -118,7 +118,7 @@ flowchart TD
 
 Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으로 같은 작업이 다시 처리될 수 있습니다. 재시도를 소진한 메시지는 `.DLT`로 넘어가고, 그 오프셋은 커밋되어 같은 메시지는 다시 처리하지 않습니다.
 
-요약 작업을 메모리 큐 대신 이 토픽에 두므로, 앱을 재시작해도 아직 커밋되지 않은 작업은 다시 받을 수 있습니다. 다만 다음 경우에는 작업을 다시 받지 못합니다.
+요약 작업은 이 토픽에 오르기 전에 PostgreSQL 아웃박스에 먼저 저장됩니다(3.8절). 메모리 큐 대신 이 토픽에 두므로, 앱을 재시작해도 아직 커밋되지 않은 작업은 다시 받을 수 있습니다. 다만 다음 경우에는 작업을 다시 받지 못합니다.
 
 - `spring.kafka.consumer.auto-offset-reset=latest`라서, 그룹에 커밋된 오프셋이 없으면 시작 이후의 메시지만 받습니다.
 - 파싱에 실패한 메시지는 재시도 없이 `.DLT` 토픽으로 보냅니다.
@@ -158,7 +158,9 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 미터 이름과 태그는 [실행 중 지표](../README.md#실행-중-지표)에 있습니다. 기록 위치는 다음과 같습니다.
 
 - `BurstSummaryKafkaListener.consume`은 큐 대기를 기록하고, 유스케이스가 돌려준 결과로 빈 요약이면 `stats_empty`, 성공이면 `ai`와 소요를 기록합니다. `SummaryUnavailableException`이면 outcome을 남기지 않습니다. `giveUp`은 작업을 읽었을 때만 `stats_exhausted`를 기록한 뒤 `fallBackToStats`를 부릅니다.
-- `KafkaBurstTaskPublishAdapter`는 발행이 실패하면 `stats_publish_failed`를 기록하고 실패한 future를 돌려줍니다. 카드와 이력의 폴백은 코어가 합니다.
+- `KafkaBurstTaskPublishAdapter`는 발행이 실패하면 로그를 남기고 실패한 future를 돌려줍니다. 다시 시도할지는 릴레이가 정합니다.
+- `BurstTaskOutboxJpaAdapter`는 저장이 실패하면 `pelton.history.write.failures`(`record_detected` 또는 `outbox_save`)와 `stats_publish_failed`를 올리고 false를 돌려줍니다. 카드와 이력의 폴백은 코어가 합니다.
+- `BurstTaskRelayScheduler`는 릴레이 결과로 `pelton.outbox.relayed`를 올리고, 발행 실패나 아웃박스 예외면 `pelton.outbox.relay.failures`를 올립니다.
 - `BurstHistoryJpaAdapter`는 쓰기 실패를 삼키면서 `pelton.history.write.failures`를 `operation` 태그로 올립니다.
 - `KafkaErrorHandlingConfig`의 재시도 리스너는 `pelton.kafka.delivery.failures`를, recoverer는 `deadLetter.accept`가 예외 없이 끝난 뒤에 `pelton.kafka.dlt`를 올린 다음 `giveUp`을 부릅니다. 위 두 토픽이 아니면 태그를 만들지 않습니다.
 - `WikimediaSseIngestAdapter.dispatch`는 `send`를 호출하면 `published`, 위키백과가 아니면 `filtered`, 파싱 예외면 `parse_failed`입니다. 발행 콜백이 실패하면 `pelton.ingest.publish.failures`를 따로 올립니다. 연결의 첫 이벤트에서 `pelton.ingest.sse.connections`를 올립니다. 빈 본문은 세지 않습니다.
@@ -166,14 +168,25 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 
 한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 수동 재시도로 다시 넣은 작업은 새 작업으로 셉니다.
 
+### 3.8 아웃박스와 릴레이
+
+감지한 속보의 이력 행과 요약 작업 행(`burst_task_outbox`)은 한 트랜잭션으로 저장합니다. 앱이 감지와 Kafka 발행 사이에 죽어도 둘 중 하나만 남지 않습니다. 수동 재시도(`POST /api/stream/burst/retry`)는 이력은 건드리지 않고 작업 행만 저장합니다.
+
+`BurstTaskRelayScheduler`가 `pelton.outbox.relay-delay-ms`(기본 1000) 간격으로 `RelayBurstTasksUseCase.relayPending`을 부릅니다. 간격은 한 회차가 끝난 뒤부터 재므로 회차가 겹치지 않습니다. 코어의 `BurstTaskRelayService`는 아웃박스에서 최대 50건을 저장 순서(`id`)대로 읽어 `BurstTaskPublishPort`로 발행하고, 브로커 응답(최대 10초)을 받으면 그 행을 지웁니다.
+
+- **실패**: 한 작업의 발행이 실패하면 그 회차를 멈추고 남은 작업은 다음 회차로 미룹니다. 브로커가 죽었을 때 작업마다 10초를 기다리지 않으려는 선택입니다. 아웃박스를 읽거나 지우지 못하면 스케줄러가 로그와 `pelton.outbox.relay.failures`만 남기고 다음 회차에 다시 시도합니다.
+- **전달 보장**: 적어도 한 번입니다. 발행 직후 행을 지우기 전에 앱이 죽으면 같은 작업이 두 번 나가고, 요약이 한 번 더 돌며 `summary_attempts`가 하나 늘 수 있습니다. 이력 갱신은 id 기준 단일 UPDATE라 결과는 같습니다.
+- **DB 장애**: 아웃박스 저장이 실패하면 이력과 요약 작업이 모두 남지 않습니다. 코어는 알림을 보낸 뒤 카드를 `FAILED`로 바꾸고 통계 문구로 확정하며, 어댑터는 `stats_publish_failed`를 올립니다. 복구 뒤에 요약을 만들어 주지는 않습니다.
+- **여러 인스턴스**: 행 잠금이 없어 릴레이가 같은 행을 함께 읽을 수 있습니다. 한 인스턴스를 전제로 합니다.
+
 ---
 
 ## 4. 이력 저장
 
 속보 한 건이 `burst_history` 한 행입니다. 스키마와 기록 시점은 README의 [속보 이력 저장](../README.md#속보-이력-저장)에 있고, 여기서는 연결 방식을 적습니다.
 
-- **포트**: `BurstHistoryPort`(`recordDetected`, `recordProcessing`, `recordSummary`, `findRecent`). 구현은 `adapter.outbound.jpa.BurstHistoryJpaAdapter`이고 JPA 엔티티와 Spring Data 리포지토리는 이 패키지 안에서만 보입니다.
-- **연결 지점**: `EditBurstDetectionService`가 쿨다운을 얻은 직후 감지를, `BurstSummaryService`가 요약 시작과 결과를 기록합니다. 두 서비스 모두 포트만 압니다.
+- **포트**: `BurstHistoryPort`(`recordDetected`, `recordProcessing`, `recordSummary`, `findRecent`)와 `BurstTaskOutboxPort`(`saveDetected`, `save`, `findPending`, `markPublished`). 구현은 `adapter.outbound.jpa.BurstHistoryJpaAdapter`, `BurstTaskOutboxJpaAdapter`이고 JPA 엔티티와 Spring Data 리포지토리는 이 패키지 안에서만 보입니다.
+- **연결 지점**: `EditBurstDetectionService`가 쿨다운을 얻은 직후 이력과 요약 작업을 함께(`saveDetected`), `BurstSummaryService`가 요약 시작과 결과를 기록합니다. 두 서비스 모두 포트만 압니다. `recordDetected`는 운영 코드에서 더 이상 부르지 않고 테스트가 이력 행만 만들 때 씁니다.
 - **트랜잭션**: 쓰기 한 번이 짧은 트랜잭션 하나입니다. Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출이 오래 걸리므로, 요약 시작과 완료는 서로 다른 트랜잭션입니다.
 - **실패 격리**: 풀의 연결 대기를 1초로 두어(기본 30초) DB가 죽어도 쓰기 하나가 컨슈머 스레드를 오래 잡지 않습니다. 어댑터가 `DataAccessException`·`TransactionException`을 `TransactionTemplate` 밖에서 잡아 삼키고 지표로만 남깁니다. 예외를 전파하면 감지 단계는 소비된 쿨다운 때문에 속보를 잃고, 요약 단계는 LLM을 다시 부릅니다.
 - **키**: 코어가 만든 `burstId`가 `BurstAlert`, `BurstTask`, SSE `burst` 이벤트, 수동 재시도 요청을 따라 이력 행의 `id`까지 이어집니다. `burstId`가 없는 작업(식별자 도입 전 큐 메시지)은 이력 갱신만 건너뜁니다.
@@ -187,30 +200,37 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 com.tony.pelton
 ├── core                순수 Java (Spring/Kafka/Redis/JPA 의존 없음)
 │   ├── model           ArticleEdit, BurstTask, BurstAlert, BurstLevel,
-│   │                   BurstHistory, SummaryStatus, SummaryOutcome, BurstSummaryReport
-│   ├── port/in         DetectEditBurstUseCase, BurstSummaryUseCase, BurstHistoryQueryUseCase
+│   │                   BurstHistory, SummaryStatus, SummaryOutcome, BurstSummaryReport,
+│   │                   PendingBurstTask, OutboxRelayReport
+│   ├── port/in         DetectEditBurstUseCase, BurstSummaryUseCase, BurstHistoryQueryUseCase,
+│   │                   RelayBurstTasksUseCase
 │   ├── port/out        WindowStateStorePort, WindowObservation, WindowCounts,
 │   │                   CooldownPort, BurstNotificationPort, EditBroadcastPort,
-│   │                   BurstTaskPublishPort, BurstHistoryPort,
+│   │                   BurstTaskPublishPort, BurstTaskOutboxPort, BurstHistoryPort,
 │   │                   ArticleSummaryPort, ArticleSummaryResult
-│   └── service         EditBurstDetectionService, BurstSummaryService, BurstHistoryQueryService
+│   └── service         EditBurstDetectionService, BurstSummaryService, BurstTaskRelayService,
+│                       BurstHistoryQueryService
 ├── adapter
 │   ├── inbound         바깥 → 코어. 하위 패키지 이름이 입력 기술
 │   │   ├── wikimedia   WikimediaSseIngestAdapter, WikimediaChangeDto (외부 JSON을 코어 모델로 번역)
 │   │   ├── kafka       WikimediaEditKafkaListener, BurstSummaryKafkaListener, InvalidKafkaPayloadException
-│   │   └── web         SoundscapeController, BurstHistoryController
+│   │   ├── web         SoundscapeController, BurstHistoryController
+│   │   └── scheduler   BurstTaskRelayScheduler
 │   ├── outbound        코어 → 바깥. 하위 패키지 이름이 쓰는 기술
 │   │   ├── redis       RedisWindowStateAdapter, RedisCooldownAdapter
 │   │   ├── kafka       KafkaBurstTaskPublishAdapter
-│   │   ├── jpa         BurstHistoryJpaAdapter, BurstHistoryEntity, BurstHistoryJpaRepository
+│   │   ├── jpa         BurstHistoryJpaAdapter, BurstHistoryEntity, BurstHistoryJpaRepository,
+│   │   │               BurstTaskOutboxJpaAdapter, BurstTaskOutboxEntity, BurstTaskOutboxJpaRepository
 │   │   ├── sse         SseBurstNotificationAdapter, SseEditBroadcastAdapter
 │   │   └── ai          SpringAiSummaryAdapter
 │   └── shared          SoundscapeSseBroadcaster, PeltonMeters (어댑터끼리 공유)
-└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig, PeltonMetricsConfig
+└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig, PeltonMetricsConfig,
+                        SchedulingConfig
 
 src/main/resources
 ├── redis/window_observe.lua, redis/cooldown_acquire.lua
-└── db/migration/V1__create_burst_history.sql
+├── db/migration/V1__create_burst_history.sql
+└── db/migration/V2__create_burst_task_outbox.sql
 ```
 
 포트 구현은 `CoreConfig`가 묶습니다. 창 저장은 `RedisWindowStateAdapter`, 쿨다운은 `RedisCooldownAdapter`가 맡습니다. 테스트 소스의 `InMemoryWindowStateAdapter`와 `InMemoryCooldownAdapter`가 같은 포트를 대신합니다.

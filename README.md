@@ -379,7 +379,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-19 아웃박스를 반영한 작업 트리 기준 `./gradlew test` 실행 결과(138개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
+아래 개수는 2026-11-19 아웃박스를 반영한 작업 트리 기준 `./gradlew test` 실행 결과(136개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
@@ -404,8 +404,8 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstHistorySchemaIT` | Flyway 적용 후 인덱스, 상태·사유 CHECK 제약 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 4 |
-| `BurstHistoryJpaAdapterIT` | 저장, 시도 횟수, 요약 완료·폴백, 같은 호출 반복의 멱등성, 최근순과 limit, 쓰기 실패 삼킴과 지표, 없는 행 갱신 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 8 |
-| `BurstTaskOutboxJpaAdapterIT` | 이력과 작업을 함께 저장, 이력 삽입이 실패하면 둘 다 저장하지 않음과 지표, `burstId`가 없는 작업만 저장, 저장 순서와 limit, 발행한 작업 삭제 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 5 |
+| `BurstHistoryJpaAdapterIT` | 시도 횟수, 요약 완료·폴백, 같은 호출 반복의 멱등성, 최근순과 limit, 없는 행 갱신(이력 행은 리포지토리로 직접 심음) | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 6 |
+| `BurstTaskOutboxJpaAdapterIT` | 이력(`PENDING`)과 작업을 함께 저장, 이력 삽입이 실패하면 둘 다 저장하지 않음과 지표, `burstId`가 없는 작업만 저장, 저장 순서와 limit, 발행한 작업 삭제 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 5 |
 | `BurstHistoryOutageIT` | DB를 중지한 뒤 이력 쓰기 두 번과 아웃박스 쓰기 한 번이 5초 안에 끝나고 실패를 삼키며 지표를 올림(연결 대기 30초로 되돌리면 실패) | 전용 PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `BurstSummaryKafkaRoundTripIT` | 아웃박스에 저장한 요약 작업이 릴레이를 거쳐 도착한 뒤 `PROCESSING`과 카드 갱신, 이력 `COMPLETED` | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT와 outcome 없음, 시도 2회(재시도 1회) 후 DLT·`stats_exhausted`·`ai`·`delivery.failures`와 이력 `FALLBACK`(시도 2회)·`COMPLETED`, recentchange DLT 파티션 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 3 |

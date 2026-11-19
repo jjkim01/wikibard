@@ -53,6 +53,9 @@ class BurstHistoryJpaAdapterIT {
 	private BurstHistoryJpaAdapter adapter;
 
 	@Autowired
+	private BurstHistoryJpaRepository repository;
+
+	@Autowired
 	private MeterRegistry registry;
 
 	@Autowired
@@ -64,18 +67,9 @@ class BurstHistoryJpaAdapterIT {
 	}
 
 	@Test
-	void storesADetectedBurstAsPending() {
-		BurstHistory detected = detected(UUID.randomUUID(), "Pelton", T0);
-
-		adapter.recordDetected(detected);
-
-		assertEquals(List.of(detected), adapter.findRecent(10));
-	}
-
-	@Test
 	void countsEveryStartOfProcessing() {
 		UUID id = UUID.randomUUID();
-		adapter.recordDetected(detected(id, "Pelton", T0));
+		seed(detected(id, "Pelton", T0));
 
 		adapter.recordProcessing(id);
 		adapter.recordProcessing(id);
@@ -88,7 +82,7 @@ class BurstHistoryJpaAdapterIT {
 	@Test
 	void completesTheSummaryWhenTheModelAnswered() {
 		UUID id = UUID.randomUUID();
-		adapter.recordDetected(detected(id, "Pelton", T0));
+		seed(detected(id, "Pelton", T0));
 		Instant done = T0.plusSeconds(3);
 
 		adapter.recordSummary(id, SummaryOutcome.AI, "원인\n전말", 1200L, done);
@@ -104,7 +98,7 @@ class BurstHistoryJpaAdapterIT {
 	@Test
 	void recordsAFallbackAsTheFinalStatusWithItsReason() {
 		UUID id = UUID.randomUUID();
-		adapter.recordDetected(detected(id, "Pelton", T0));
+		seed(detected(id, "Pelton", T0));
 
 		adapter.recordSummary(id, SummaryOutcome.STATS_EXHAUSTED, "최근 5분 3회", 0L, T0.plusSeconds(5));
 
@@ -116,7 +110,7 @@ class BurstHistoryJpaAdapterIT {
 	@Test
 	void repeatingTheSameSummaryLeavesTheSameRow() {
 		UUID id = UUID.randomUUID();
-		adapter.recordDetected(detected(id, "Pelton", T0));
+		seed(detected(id, "Pelton", T0));
 
 		adapter.recordSummary(id, SummaryOutcome.AI, "요약", 10L, T0.plusSeconds(1));
 		BurstHistory first = adapter.findRecent(1).get(0);
@@ -127,24 +121,13 @@ class BurstHistoryJpaAdapterIT {
 
 	@Test
 	void listsTheNewestFirstAndHonorsTheLimit() {
-		adapter.recordDetected(detected(UUID.randomUUID(), "Oldest", T0));
-		adapter.recordDetected(detected(UUID.randomUUID(), "Newest", T0.plus(2, ChronoUnit.MINUTES)));
-		adapter.recordDetected(detected(UUID.randomUUID(), "Middle", T0.plus(1, ChronoUnit.MINUTES)));
+		seed(detected(UUID.randomUUID(), "Oldest", T0));
+		seed(detected(UUID.randomUUID(), "Newest", T0.plus(2, ChronoUnit.MINUTES)));
+		seed(detected(UUID.randomUUID(), "Middle", T0.plus(1, ChronoUnit.MINUTES)));
 
 		List<String> titles = adapter.findRecent(2).stream().map(BurstHistory::title).toList();
 
 		assertEquals(List.of("Newest", "Middle"), titles);
-	}
-
-	@Test
-	void swallowsAWriteFailureAndCountsIt() {
-		UUID id = UUID.randomUUID();
-		adapter.recordDetected(detected(id, "Pelton", T0));
-
-		adapter.recordDetected(detected(id, "Pelton", T0));
-
-		assertEquals(1, adapter.findRecent(10).size());
-		assertEquals(1d, failures(PeltonMeters.RECORD_DETECTED));
 	}
 
 	@Test
@@ -157,6 +140,10 @@ class BurstHistoryJpaAdapterIT {
 		assertEquals(0, adapter.findRecent(10).size());
 		assertEquals(0d, failures(PeltonMeters.RECORD_PROCESSING));
 		assertEquals(0d, failures(PeltonMeters.RECORD_SUMMARY));
+	}
+
+	private void seed(BurstHistory history) {
+		repository.save(BurstHistoryEntity.from(history));
 	}
 
 	private double failures(String operation) {

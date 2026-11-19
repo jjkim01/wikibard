@@ -11,25 +11,13 @@ import java.util.UUID;
 
 public class RecordingBurstHistoryPort implements BurstHistoryPort {
 
-	private final List<BurstHistory> detected = new ArrayList<>();
-
 	private final List<String> calls = new ArrayList<>();
-
-	public List<BurstHistory> detected() {
-		return detected;
-	}
 
 	/**
 	 * 호출 순서를 "processing:id", "summary:id:OUTCOME:요약:elapsedMs" 형태로 남긴다.
 	 */
 	public List<String> calls() {
 		return calls;
-	}
-
-	@Override
-	public void recordDetected(BurstHistory history) {
-		detected.add(history);
-		calls.add("detected:" + history.id());
 	}
 
 	@Override
@@ -44,7 +32,7 @@ public class RecordingBurstHistoryPort implements BurstHistoryPort {
 
 	@Override
 	public List<BurstHistory> findRecent(int limit) {
-		return List.copyOf(detected);
+		return List.of();
 	}
 
 }

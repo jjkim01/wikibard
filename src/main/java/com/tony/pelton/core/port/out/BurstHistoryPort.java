@@ -8,16 +8,12 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 속보 이력을 저장하고 조회하는 아웃바운드 포트.
+ * 속보 이력의 요약 진행을 갱신하고 이력을 조회하는 아웃바운드 포트.
+ * 이력 행은 감지할 때 {@link BurstTaskOutboxPort#saveDetected}가 요약 작업과 함께 만들고, 이 포트는 그 행을 갱신한다.
  * 쓰기는 실시간 흐름을 막지 않도록 구현이 실패를 삼키고 자체 지표로 남긴다.
  * 조회 실패는 예외로 전달한다.
  */
 public interface BurstHistoryPort {
-
-	/**
-	 * 감지한 속보를 요약 대기 상태로 저장한다.
-	 */
-	void recordDetected(BurstHistory history);
 
 	/**
 	 * 요약 처리를 시작했음을 남기고 시도 횟수를 하나 올린다.

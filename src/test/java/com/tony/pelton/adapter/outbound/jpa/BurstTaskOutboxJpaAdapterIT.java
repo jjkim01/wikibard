@@ -77,7 +77,7 @@ class BurstTaskOutboxJpaAdapterIT {
 		boolean saved = adapter.saveDetected(detected(id, "Pelton"), task("Pelton", id));
 
 		assertTrue(saved);
-		assertEquals(1, history.findRecent(10).size());
+		assertEquals(List.of(detected(id, "Pelton")), history.findRecent(10));
 		List<PendingBurstTask> pending = adapter.findPending(10);
 		assertEquals(1, pending.size());
 		assertEquals(task("Pelton", id), pending.get(0).task());

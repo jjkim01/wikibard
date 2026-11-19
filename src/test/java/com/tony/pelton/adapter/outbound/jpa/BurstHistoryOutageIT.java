@@ -72,26 +72,31 @@ class BurstHistoryOutageIT {
 
 	@Test
 	void failsFastAndSwallowsTheWritesWhileTheDatabaseIsDown() {
-		adapter.recordDetected(detected());
+		outbox.saveDetected(detected(), task());
 		assertEquals(1, adapter.findRecent(10).size());
 
 		POSTGRES.stop();
 
 		long started = System.nanoTime();
-		adapter.recordDetected(detected());
+		boolean detectedSaved = outbox.saveDetected(detected(), task());
 		adapter.recordProcessing(UUID.randomUUID());
-		boolean queued = outbox.save(new BurstTask("enwiki", "Pelton", 3L, "stats", 1_700_000_000_000L, null));
+		boolean taskSaved = outbox.save(task());
 		Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
 		assertTrue(elapsed.compareTo(OUTAGE_WRITE_BUDGET) < 0, "쓰기 세 번에 " + elapsed + " 걸렸습니다.");
 		assertEquals(1d, failures(PeltonMeters.RECORD_DETECTED));
 		assertEquals(1d, failures(PeltonMeters.RECORD_PROCESSING));
-		assertFalse(queued);
+		assertFalse(detectedSaved);
+		assertFalse(taskSaved);
 		assertEquals(1d, failures(PeltonMeters.OUTBOX_SAVE));
 	}
 
 	private double failures(String operation) {
 		return registry.get(PeltonMeters.HISTORY_WRITE_FAILURES).tag(PeltonMeters.TAG_OPERATION, operation).counter().count();
+	}
+
+	private static BurstTask task() {
+		return new BurstTask("enwiki", "Pelton", 3L, "stats", 1_700_000_000_000L, null);
 	}
 
 	private static BurstHistory detected() {

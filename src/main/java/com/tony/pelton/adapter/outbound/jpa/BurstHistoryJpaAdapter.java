@@ -46,14 +46,6 @@ public class BurstHistoryJpaAdapter implements BurstHistoryPort {
 	}
 
 	@Override
-	public void recordDetected(BurstHistory history) {
-		write(PeltonMeters.RECORD_DETECTED, history.id(), () -> {
-			repository.save(BurstHistoryEntity.from(history));
-			return 1;
-		});
-	}
-
-	@Override
 	public void recordProcessing(UUID id) {
 		write(PeltonMeters.RECORD_PROCESSING, id, () -> repository.markProcessing(id, SummaryStatus.PROCESSING));
 	}

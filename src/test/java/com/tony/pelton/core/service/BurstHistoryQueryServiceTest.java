@@ -18,10 +18,6 @@ class BurstHistoryQueryServiceTest {
 
 	private final BurstHistoryQueryService service = new BurstHistoryQueryService(new BurstHistoryPort() {
 		@Override
-		public void recordDetected(BurstHistory history) {
-		}
-
-		@Override
 		public void recordProcessing(UUID id) {
 		}
 

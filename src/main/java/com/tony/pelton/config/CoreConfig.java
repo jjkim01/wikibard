@@ -3,15 +3,18 @@ package com.tony.pelton.config;
 import com.tony.pelton.core.port.in.BurstHistoryQueryUseCase;
 import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
+import com.tony.pelton.core.port.in.RelayBurstTasksUseCase;
 import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
+import com.tony.pelton.core.port.out.BurstTaskOutboxPort;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.WindowStateStorePort;
 import com.tony.pelton.core.service.BurstHistoryQueryService;
 import com.tony.pelton.core.service.BurstSummaryService;
+import com.tony.pelton.core.service.BurstTaskRelayService;
 import com.tony.pelton.core.service.EditBurstDetectionService;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -25,11 +28,17 @@ public class CoreConfig {
 	public BurstSummaryUseCase burstSummaryUseCase(
 			ArticleSummaryPort articleSummaryPort,
 			BurstNotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort,
+			BurstTaskOutboxPort burstTaskOutboxPort,
 			BurstHistoryPort burstHistoryPort,
 			Clock clock) {
 		return new BurstSummaryService(
-				articleSummaryPort, notificationPort, burstTaskPublishPort, burstHistoryPort, clock);
+				articleSummaryPort, notificationPort, burstTaskOutboxPort, burstHistoryPort, clock);
+	}
+
+	@Bean
+	public RelayBurstTasksUseCase relayBurstTasksUseCase(
+			BurstTaskOutboxPort burstTaskOutboxPort, BurstTaskPublishPort burstTaskPublishPort) {
+		return new BurstTaskRelayService(burstTaskOutboxPort, burstTaskPublishPort);
 	}
 
 	@Bean
@@ -42,13 +51,11 @@ public class CoreConfig {
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,
 			BurstNotificationPort notificationPort,
-			BurstHistoryPort burstHistoryPort,
-			BurstSummaryUseCase burstSummaryUseCase,
+			BurstTaskOutboxPort burstTaskOutboxPort,
 			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
 		return new EditBurstDetectionService(
-				windowStateStorePort, cooldownPort, notificationPort, burstHistoryPort, burstSummaryUseCase,
-				editBroadcastPort, clock);
+				windowStateStorePort, cooldownPort, notificationPort, burstTaskOutboxPort, editBroadcastPort, clock);
 	}
 
 }

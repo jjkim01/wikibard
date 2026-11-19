@@ -8,7 +8,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
-import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.BurstTaskOutboxPort;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -23,7 +23,7 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 
 	private final BurstNotificationPort notificationPort;
 
-	private final BurstTaskPublishPort burstTaskPublishPort;
+	private final BurstTaskOutboxPort burstTaskOutboxPort;
 
 	private final BurstHistoryPort burstHistoryPort;
 
@@ -32,24 +32,22 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 	public BurstSummaryService(
 			ArticleSummaryPort articleSummaryPort,
 			BurstNotificationPort notificationPort,
-			BurstTaskPublishPort burstTaskPublishPort,
+			BurstTaskOutboxPort burstTaskOutboxPort,
 			BurstHistoryPort burstHistoryPort,
 			Clock clock) {
 		this.articleSummaryPort = articleSummaryPort;
 		this.notificationPort = notificationPort;
-		this.burstTaskPublishPort = burstTaskPublishPort;
+		this.burstTaskOutboxPort = burstTaskOutboxPort;
 		this.burstHistoryPort = burstHistoryPort;
 		this.clock = clock;
 	}
 
 	@Override
 	public void enqueue(BurstTask task) {
-		burstTaskPublishPort.publish(task).whenComplete((ignored, failure) -> {
-			if (failure != null) {
-				notificationPort.updateStatus(task.wiki(), task.title(), STATUS_FAILED);
-				fallBackToStats(task, SummaryOutcome.STATS_PUBLISH_FAILED);
-			}
-		});
+		if (!burstTaskOutboxPort.save(task)) {
+			notificationPort.updateStatus(task.wiki(), task.title(), STATUS_FAILED);
+			fallBackToStats(task, SummaryOutcome.STATS_PUBLISH_FAILED);
+		}
 	}
 
 	@Override

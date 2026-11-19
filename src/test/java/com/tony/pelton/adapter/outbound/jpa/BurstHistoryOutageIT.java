@@ -3,6 +3,7 @@ package com.tony.pelton.adapter.outbound.jpa;
 import com.tony.pelton.adapter.shared.PeltonMeters;
 import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
+import com.tony.pelton.core.model.BurstTask;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Tag;
@@ -27,6 +28,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -35,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({BurstHistoryJpaAdapter.class, BurstHistoryOutageIT.Metrics.class})
+@Import({BurstHistoryJpaAdapter.class, BurstTaskOutboxJpaAdapter.class, BurstHistoryOutageIT.Metrics.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Testcontainers
 @Tag("integration")
@@ -63,10 +65,13 @@ class BurstHistoryOutageIT {
 	private BurstHistoryJpaAdapter adapter;
 
 	@Autowired
+	private BurstTaskOutboxJpaAdapter outbox;
+
+	@Autowired
 	private MeterRegistry registry;
 
 	@Test
-	void failsFastAndSwallowsTheWriteWhileTheDatabaseIsDown() {
+	void failsFastAndSwallowsTheWritesWhileTheDatabaseIsDown() {
 		adapter.recordDetected(detected());
 		assertEquals(1, adapter.findRecent(10).size());
 
@@ -75,11 +80,14 @@ class BurstHistoryOutageIT {
 		long started = System.nanoTime();
 		adapter.recordDetected(detected());
 		adapter.recordProcessing(UUID.randomUUID());
+		boolean queued = outbox.save(new BurstTask("enwiki", "Pelton", 3L, "stats", 1_700_000_000_000L, null));
 		Duration elapsed = Duration.ofNanos(System.nanoTime() - started);
 
-		assertTrue(elapsed.compareTo(OUTAGE_WRITE_BUDGET) < 0, "쓰기 두 번에 " + elapsed + " 걸렸습니다.");
+		assertTrue(elapsed.compareTo(OUTAGE_WRITE_BUDGET) < 0, "쓰기 세 번에 " + elapsed + " 걸렸습니다.");
 		assertEquals(1d, failures(PeltonMeters.RECORD_DETECTED));
 		assertEquals(1d, failures(PeltonMeters.RECORD_PROCESSING));
+		assertFalse(queued);
+		assertEquals(1d, failures(PeltonMeters.OUTBOX_SAVE));
 	}
 
 	private double failures(String operation) {

@@ -10,7 +10,7 @@ import com.tony.pelton.core.model.SummaryOutcome;
 public interface BurstSummaryUseCase {
 
 	/**
-	 * 작업을 큐에 넣는다. 넣지 못하면 호출자에게 예외 대신 통계 문구 폴백으로 알린다.
+	 * 작업을 아웃박스에 저장해 큐 발행을 맡긴다. 저장하지 못하면 호출자에게 예외 대신 통계 문구 폴백으로 알린다.
 	 */
 	void enqueue(BurstTask task);
 

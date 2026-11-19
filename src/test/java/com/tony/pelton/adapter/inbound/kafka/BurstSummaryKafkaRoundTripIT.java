@@ -8,7 +8,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
-import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.BurstTaskOutboxPort;
 import com.tony.pelton.support.BurstHistoryAwait;
 import com.tony.pelton.support.PostgresContainerConfiguration;
 import com.tony.pelton.support.TestcontainersConfiguration;
@@ -44,7 +44,7 @@ class BurstSummaryKafkaRoundTripIT {
 	private BurstNotificationPort notificationPort;
 
 	@Autowired
-	private BurstTaskPublishPort burstTaskPublishPort;
+	private BurstTaskOutboxPort burstTaskOutboxPort;
 
 	@Autowired
 	private BurstHistoryPort burstHistoryPort;
@@ -53,21 +53,20 @@ class BurstSummaryKafkaRoundTripIT {
 	private Clock clock;
 
 	@Test
-	void deliversAPublishedTaskToTheSummaryConsumer() {
+	void deliversAnOutboxTaskToTheSummaryConsumerThroughTheRelay() {
 		when(articleSummaryPort.summarize(anyString(), anyString(), anyLong()))
 				.thenReturn(new ArticleSummaryResult("원인\n전말", 1200L));
 
 		UUID burstId = UUID.randomUUID();
-		burstHistoryPort.recordDetected(BurstHistory.detected(
-				burstId, "enwiki", "Pelton", BurstLevel.LOCAL, 3L, 3L, 2L, 1L, clock.instant()));
-
-		burstTaskPublishPort.publish(new BurstTask(
-				"enwiki",
-				"Pelton",
-				3L,
-				"최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1",
-				clock.millis(),
-				burstId));
+		burstTaskOutboxPort.saveDetected(
+				BurstHistory.detected(burstId, "enwiki", "Pelton", BurstLevel.LOCAL, 3L, 3L, 2L, 1L, clock.instant()),
+				new BurstTask(
+						"enwiki",
+						"Pelton",
+						3L,
+						"최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1",
+						clock.millis(),
+						burstId));
 
 		verify(notificationPort, timeout(30_000)).updateStatus("enwiki", "Pelton", "PROCESSING");
 		verify(notificationPort, timeout(30_000)).updateSummary(eq("enwiki"), eq("Pelton"), eq("원인\n전말"), anyLong());

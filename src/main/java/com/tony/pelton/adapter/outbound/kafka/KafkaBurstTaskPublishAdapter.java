@@ -1,8 +1,6 @@
 package com.tony.pelton.adapter.outbound.kafka;
 
-import com.tony.pelton.adapter.shared.PeltonMeters;
 import com.tony.pelton.core.model.BurstTask;
-import com.tony.pelton.core.model.SummaryOutcome;
 import com.tony.pelton.core.port.out.BurstTaskPublishPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,12 +9,11 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
-import io.micrometer.core.instrument.MeterRegistry;
-
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 속보 요약 작업을 단일 파티션 토픽으로 넘긴다.
+ * 속보 요약 작업을 단일 파티션 토픽으로 넘긴다. 실패는 로그로 남기고 future로만 알리며,
+ * 같은 작업을 다시 시도할지는 호출한 아웃박스 릴레이가 정한다.
  */
 @Component
 public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
@@ -27,18 +24,14 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 
 	private final ObjectMapper objectMapper;
 
-	private final MeterRegistry meterRegistry;
-
 	private final String topic;
 
 	public KafkaBurstTaskPublishAdapter(
 			KafkaTemplate<String, String> kafkaTemplate,
 			ObjectMapper objectMapper,
-			MeterRegistry meterRegistry,
 			@Value("${pelton.kafka.topic.burst-summary}") String topic) {
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
-		this.meterRegistry = meterRegistry;
 		this.topic = topic;
 	}
 
@@ -62,7 +55,6 @@ public class KafkaBurstTaskPublishAdapter implements BurstTaskPublishPort {
 
 	private void recordFailure(BurstTask task, Throwable ex) {
 		log.warn("속보 요약 작업을 발행하지 못했습니다. title={}", task.title(), ex);
-		PeltonMeters.outcome(meterRegistry, SummaryOutcome.STATS_PUBLISH_FAILED.value());
 	}
 
 }

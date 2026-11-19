@@ -7,11 +7,10 @@ import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
 import com.tony.pelton.core.model.SummaryStatus;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
+import com.tony.pelton.support.InMemoryBurstTaskOutboxPort;
 import com.tony.pelton.support.InMemoryCooldownAdapter;
 import com.tony.pelton.support.InMemoryWindowStateAdapter;
 import com.tony.pelton.support.MutableClock;
-import com.tony.pelton.support.RecordingBurstHistoryPort;
-import com.tony.pelton.support.RecordingBurstSummaryUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,13 +36,13 @@ class EditBurstDetectionServiceTest {
 
 	private final List<ArticleEdit> broadcasts = new ArrayList<>();
 
-	private final RecordingBurstHistoryPort history = new RecordingBurstHistoryPort();
+	private final InMemoryBurstTaskOutboxPort outbox = new InMemoryBurstTaskOutboxPort();
 
 	@BeforeEach
 	void setUp() {
 		notifications = new RecordingBurstNotificationPort();
 		clock = new MutableClock(START);
-		service = new EditBurstDetectionService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, new RecordingBurstSummaryUseCase(), broadcasts::add, clock);
+		service = new EditBurstDetectionService(new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, outbox, broadcasts::add, clock);
 	}
 
 	@Test
@@ -59,9 +58,8 @@ class EditBurstDetectionServiceTest {
 
 	@Test
 	void tiesTheAlertAndTheSummaryTaskToTheSameBurstId() {
-		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
 		EditBurstDetectionService identifying = new EditBurstDetectionService(
-				new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, history, summaryUseCase,
+				new InMemoryWindowStateAdapter(), new InMemoryCooldownAdapter(), notifications, outbox,
 				event -> {
 				}, clock);
 
@@ -69,8 +67,33 @@ class EditBurstDetectionServiceTest {
 		identifying.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
 		identifying.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
-		assertNotNull(summaryUseCase.enqueued().get(0).burstId());
-		assertEquals(notifications.alerts.get(0).burstId(), summaryUseCase.enqueued().get(0).burstId());
+		assertNotNull(outbox.tasks().get(0).burstId());
+		assertEquals(notifications.alerts.get(0).burstId(), outbox.tasks().get(0).burstId());
+	}
+
+	@Test
+	void announcesTheBurstAndKeepsTheCardOnStatsWhenTheOutboxCannotStoreTheTask() {
+		outbox.rejectWrites();
+
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(1, notifications.alerts.size());
+		assertEquals(
+				List.of("status:FAILED", "summary:" + notifications.alerts.get(0).stats() + ":0"),
+				notifications.cardUpdates);
+		assertTrue(outbox.tasks().isEmpty());
+	}
+
+	@Test
+	void leavesTheCardAloneWhenTheOutboxStoresTheTask() {
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
+		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
+		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
+
+		assertEquals(1, outbox.tasks().size());
+		assertTrue(notifications.cardUpdates.isEmpty());
 	}
 
 	@Test
@@ -79,8 +102,8 @@ class EditBurstDetectionServiceTest {
 		service.detect(edit("enwiki", "Pelton", "editor-b", true, "en-2"));
 		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
-		assertEquals(1, history.detected().size());
-		BurstHistory recorded = history.detected().get(0);
+		assertEquals(1, outbox.detected().size());
+		BurstHistory recorded = outbox.detected().get(0);
 		assertEquals(notifications.alerts.get(0).burstId(), recorded.id());
 		assertEquals("enwiki", recorded.wiki());
 		assertEquals("Pelton", recorded.title());
@@ -99,7 +122,7 @@ class EditBurstDetectionServiceTest {
 		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-1"));
 		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
 
-		assertTrue(history.detected().isEmpty());
+		assertTrue(outbox.detected().isEmpty());
 	}
 
 	@Test
@@ -109,8 +132,8 @@ class EditBurstDetectionServiceTest {
 		service.detect(edit("enwiki", "Pelton", "editor-b", false, "en-2"));
 		service.detect(edit("enwiki", "Pelton", "editor-a", false, "en-3"));
 
-		assertEquals(BurstLevel.GLOBAL, history.detected().get(0).level());
-		assertEquals(2L, history.detected().get(0).activeWikiCount());
+		assertEquals(BurstLevel.GLOBAL, outbox.detected().get(0).level());
+		assertEquals(2L, outbox.detected().get(0).activeWikiCount());
 	}
 
 	@Test
@@ -245,8 +268,7 @@ class EditBurstDetectionServiceTest {
 
 	@Test
 	void publishesTheFiveMinuteEditCountWithTheStatsCard() {
-		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
-		List<BurstTask> tasks = summaryUseCase.enqueued();
+		List<BurstTask> tasks = outbox.tasks();
 		List<String> summaries = new ArrayList<>();
 		BurstNotificationPort recording = new BurstNotificationPort() {
 			@Override
@@ -266,8 +288,7 @@ class EditBurstDetectionServiceTest {
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
-				history,
-				summaryUseCase,
+				outbox,
 				event -> {
 				},
 				Clock.systemUTC());
@@ -287,8 +308,7 @@ class EditBurstDetectionServiceTest {
 
 	@Test
 	void publishesABurstTaskWithoutUpdatingTheSummary() {
-		RecordingBurstSummaryUseCase summaryUseCase = new RecordingBurstSummaryUseCase();
-		List<BurstTask> tasks = summaryUseCase.enqueued();
+		List<BurstTask> tasks = outbox.tasks();
 		List<String> immediate = new ArrayList<>();
 		List<String> updates = new ArrayList<>();
 		BurstNotificationPort recording = new BurstNotificationPort() {
@@ -310,8 +330,7 @@ class EditBurstDetectionServiceTest {
 				new InMemoryWindowStateAdapter(),
 				new InMemoryCooldownAdapter(),
 				recording,
-				history,
-				summaryUseCase,
+				outbox,
 				event -> {
 				},
 				Clock.systemUTC());
@@ -364,6 +383,8 @@ class EditBurstDetectionServiceTest {
 
 		private final List<BurstAlert> alerts = new ArrayList<>();
 
+		private final List<String> cardUpdates = new ArrayList<>();
+
 		@Override
 		public void sendBurst(BurstAlert alert) {
 			messages.add(alert.message());
@@ -372,10 +393,12 @@ class EditBurstDetectionServiceTest {
 
 		@Override
 		public void updateSummary(String wiki, String title, String summary, long elapsedMs) {
+			cardUpdates.add("summary:" + summary + ":" + elapsedMs);
 		}
 
 		@Override
 		public void updateStatus(String wiki, String title, String status) {
+			cardUpdates.add("status:" + status);
 		}
 
 	}

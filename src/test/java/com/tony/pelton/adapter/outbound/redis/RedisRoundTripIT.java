@@ -5,8 +5,7 @@ import com.tony.pelton.core.service.EditBurstDetectionService;
 import com.tony.pelton.support.CountingStringRedisTemplate;
 import com.tony.pelton.support.MutableClock;
 import com.tony.pelton.support.NoopBurstNotificationPort;
-import com.tony.pelton.support.RecordingBurstHistoryPort;
-import com.tony.pelton.support.RecordingBurstSummaryUseCase;
+import com.tony.pelton.support.InMemoryBurstTaskOutboxPort;
 import com.tony.pelton.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
@@ -55,8 +54,7 @@ class RedisRoundTripIT {
 				new RedisWindowStateAdapter(redis),
 				new RedisCooldownAdapter(redis),
 				new NoopBurstNotificationPort(),
-				new RecordingBurstHistoryPort(),
-				new RecordingBurstSummaryUseCase(),
+				new InMemoryBurstTaskOutboxPort(),
 				event -> {
 				},
 				new MutableClock(Instant.parse("2026-11-14T00:00:00Z")));

@@ -5,10 +5,9 @@ import com.tony.pelton.core.model.BurstAlert;
 import com.tony.pelton.core.model.BurstHistory;
 import com.tony.pelton.core.model.BurstLevel;
 import com.tony.pelton.core.model.BurstTask;
-import com.tony.pelton.core.port.in.BurstSummaryUseCase;
 import com.tony.pelton.core.port.in.DetectEditBurstUseCase;
-import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
+import com.tony.pelton.core.port.out.BurstTaskOutboxPort;
 import com.tony.pelton.core.port.out.CooldownPort;
 import com.tony.pelton.core.port.out.EditBroadcastPort;
 import com.tony.pelton.core.port.out.WindowCounts;
@@ -40,9 +39,7 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 
 	private final BurstNotificationPort notificationPort;
 
-	private final BurstHistoryPort burstHistoryPort;
-
-	private final BurstSummaryUseCase burstSummaryUseCase;
+	private final BurstTaskOutboxPort burstTaskOutboxPort;
 
 	private final EditBroadcastPort editBroadcastPort;
 
@@ -52,15 +49,13 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 			WindowStateStorePort windowStateStorePort,
 			CooldownPort cooldownPort,
 			BurstNotificationPort notificationPort,
-			BurstHistoryPort burstHistoryPort,
-			BurstSummaryUseCase burstSummaryUseCase,
+			BurstTaskOutboxPort burstTaskOutboxPort,
 			EditBroadcastPort editBroadcastPort,
 			Clock clock) {
 		this.windowStateStorePort = windowStateStorePort;
 		this.cooldownPort = cooldownPort;
 		this.notificationPort = notificationPort;
-		this.burstHistoryPort = burstHistoryPort;
-		this.burstSummaryUseCase = burstSummaryUseCase;
+		this.burstTaskOutboxPort = burstTaskOutboxPort;
 		this.editBroadcastPort = editBroadcastPort;
 		this.clock = clock;
 	}
@@ -112,11 +107,16 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 				.formatted(prefixOf(level), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
 		long triggeredAt = clock.millis();
 		UUID burstId = UUID.randomUUID();
-		burstHistoryPort.recordDetected(BurstHistory.detected(
-				burstId, event.wiki(), event.title(), level, count, userCount, uniqueUsers, activeWikis,
-				Instant.ofEpochMilli(triggeredAt)));
+		boolean queued = burstTaskOutboxPort.saveDetected(
+				BurstHistory.detected(
+						burstId, event.wiki(), event.title(), level, count, userCount, uniqueUsers, activeWikis,
+						Instant.ofEpochMilli(triggeredAt)),
+				new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt, burstId));
 		notificationPort.sendBurst(new BurstAlert(burstId, event.wiki(), event.title(), level, message, stats));
-		burstSummaryUseCase.enqueue(new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt, burstId));
+		if (!queued) {
+			notificationPort.updateStatus(event.wiki(), event.title(), BurstSummaryService.STATUS_FAILED);
+			notificationPort.updateSummary(event.wiki(), event.title(), stats, 0L);
+		}
 	}
 
 	private static String prefixOf(BurstLevel level) {

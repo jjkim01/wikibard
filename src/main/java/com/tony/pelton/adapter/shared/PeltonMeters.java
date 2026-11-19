@@ -33,6 +33,10 @@ public final class PeltonMeters {
 
 	public static final String HISTORY_WRITE_FAILURES = "pelton.history.write.failures";
 
+	public static final String OUTBOX_RELAYED = "pelton.outbox.relayed";
+
+	public static final String OUTBOX_RELAY_FAILURES = "pelton.outbox.relay.failures";
+
 	public static final String TAG_RESULT = "result";
 
 	public static final String TAG_TOPIC = "topic";
@@ -63,13 +67,15 @@ public final class PeltonMeters {
 
 	public static final String RECORD_SUMMARY = "record_summary";
 
+	public static final String OUTBOX_SAVE = "outbox_save";
+
 	private static final List<String> OUTCOMES = List.of(AI, STATS_EMPTY, STATS_EXHAUSTED, STATS_PUBLISH_FAILED);
 
 	private static final List<String> INGEST_RESULTS = List.of(PUBLISHED, FILTERED, PARSE_FAILED);
 
 	private static final List<String> CONSUME_RESULTS = List.of(ARTICLE, SKIPPED);
 
-	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY);
+	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY, OUTBOX_SAVE);
 
 	private PeltonMeters() {
 	}
@@ -91,6 +97,8 @@ public final class PeltonMeters {
 		for (String operation : HISTORY_OPERATIONS) {
 			Counter.builder(HISTORY_WRITE_FAILURES).tag(TAG_OPERATION, operation).register(registry);
 		}
+		Counter.builder(OUTBOX_RELAYED).register(registry);
+		Counter.builder(OUTBOX_RELAY_FAILURES).register(registry);
 		for (String topic : topics) {
 			Counter.builder(KAFKA_DELIVERY_FAILURES).tag(TAG_TOPIC, topic).register(registry);
 			Counter.builder(KAFKA_DLT).tag(TAG_TOPIC, topic).register(registry);
@@ -147,6 +155,14 @@ public final class PeltonMeters {
 			return;
 		}
 		registry.counter(HISTORY_WRITE_FAILURES, TAG_OPERATION, operation).increment();
+	}
+
+	public static void outboxRelayed(MeterRegistry registry, int count) {
+		registry.counter(OUTBOX_RELAYED).increment(count);
+	}
+
+	public static void outboxRelayFailure(MeterRegistry registry) {
+		registry.counter(OUTBOX_RELAY_FAILURES).increment();
 	}
 
 	private static void incrementKnownTopic(MeterRegistry registry, String name, String topic) {

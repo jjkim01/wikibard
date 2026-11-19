@@ -10,7 +10,7 @@ import com.tony.pelton.core.port.out.ArticleSummaryPort;
 import com.tony.pelton.core.port.out.ArticleSummaryResult;
 import com.tony.pelton.core.port.out.BurstHistoryPort;
 import com.tony.pelton.core.port.out.BurstNotificationPort;
-import com.tony.pelton.core.port.out.BurstTaskPublishPort;
+import com.tony.pelton.core.port.out.BurstTaskOutboxPort;
 import com.tony.pelton.core.port.out.SummaryUnavailableException;
 import com.tony.pelton.support.BurstHistoryAwait;
 import com.tony.pelton.support.PostgresContainerConfiguration;
@@ -81,7 +81,7 @@ class KafkaDeadLetterIT {
 	private BurstNotificationPort notificationPort;
 
 	@Autowired
-	private BurstTaskPublishPort burstTaskPublishPort;
+	private BurstTaskOutboxPort burstTaskOutboxPort;
 
 	@Autowired
 	private BurstHistoryPort burstHistoryPort;
@@ -133,11 +133,10 @@ class KafkaDeadLetterIT {
 
 		UUID brokenId = UUID.randomUUID();
 		UUID healthyId = UUID.randomUUID();
-		burstHistoryPort.recordDetected(detected(brokenId, broken));
-		burstHistoryPort.recordDetected(detected(healthyId, healthy));
-
-		burstTaskPublishPort.publish(new BurstTask("enwiki", broken, 3L, STATS, clock.millis(), brokenId));
-		burstTaskPublishPort.publish(new BurstTask("enwiki", healthy, 3L, STATS, clock.millis(), healthyId));
+		burstTaskOutboxPort.saveDetected(
+				detected(brokenId, broken), new BurstTask("enwiki", broken, 3L, STATS, clock.millis(), brokenId));
+		burstTaskOutboxPort.saveDetected(
+				detected(healthyId, healthy), new BurstTask("enwiki", healthy, 3L, STATS, clock.millis(), healthyId));
 
 		verify(articleSummaryPort, timeout(30_000).times(2))
 				.summarize(eq("enwiki"), eq(broken), anyLong());

@@ -78,7 +78,7 @@ public class InMemoryBurstTaskOutboxAdapter implements BurstTaskOutboxPort {
 	}
 
 	@Override
-	public void markPublished(long id) {
+	public void removePublished(long id) {
 		pending.remove(id);
 	}
 

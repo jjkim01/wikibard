@@ -67,7 +67,7 @@ public class BurstTaskOutboxJpaAdapter implements BurstTaskOutboxPort {
 	}
 
 	@Override
-	public void markPublished(long id) {
+	public void removePublished(long id) {
 		outboxRepository.deleteById(id);
 	}
 

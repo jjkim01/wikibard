@@ -34,7 +34,7 @@ public final class BurstTaskRelayService implements RelayBurstTasksUseCase {
 			if (!publish(entry)) {
 				return new OutboxRelayReport(published, true);
 			}
-			outboxPort.markPublished(entry.id());
+			outboxPort.removePublished(entry.id());
 			published++;
 		}
 		return new OutboxRelayReport(published, false);

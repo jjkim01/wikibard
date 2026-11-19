@@ -33,8 +33,8 @@ public interface BurstTaskOutboxPort {
 	List<PendingBurstTask> findPending(int limit);
 
 	/**
-	 * 큐로 발행한 작업을 아웃박스에서 지운다. 이미 없는 행이면 아무 일도 하지 않는다.
+	 * 큐로 발행을 마친 작업을 아웃박스에서 지운다. 이미 없는 행이면 아무 일도 하지 않는다.
 	 */
-	void markPublished(long id);
+	void removePublished(long id);
 
 }

@@ -128,8 +128,8 @@ class BurstTaskOutboxJpaAdapterIT {
 		adapter.save(task("second", null));
 		long firstId = adapter.findPending(10).get(0).id();
 
-		adapter.markPublished(firstId);
-		adapter.markPublished(firstId);
+		adapter.removePublished(firstId);
+		adapter.removePublished(firstId);
 
 		assertEquals(List.of("second"), adapter.findPending(10).stream().map(entry -> entry.task().title()).toList());
 	}

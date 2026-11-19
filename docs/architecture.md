@@ -185,7 +185,7 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 
 속보 한 건이 `burst_history` 한 행입니다. 스키마와 기록 시점은 README의 [속보 이력 저장](../README.md#속보-이력-저장)에 있고, 여기서는 연결 방식을 적습니다.
 
-- **포트**: `BurstHistoryPort`(`recordDetected`, `recordProcessing`, `recordSummary`, `findRecent`)와 `BurstTaskOutboxPort`(`saveDetected`, `save`, `findPending`, `markPublished`). 구현은 `adapter.outbound.jpa.BurstHistoryJpaAdapter`, `BurstTaskOutboxJpaAdapter`이고 JPA 엔티티와 Spring Data 리포지토리는 이 패키지 안에서만 보입니다.
+- **포트**: `BurstHistoryPort`(`recordDetected`, `recordProcessing`, `recordSummary`, `findRecent`)와 `BurstTaskOutboxPort`(`saveDetected`, `save`, `findPending`, `removePublished`). 구현은 `adapter.outbound.jpa.BurstHistoryJpaAdapter`, `BurstTaskOutboxJpaAdapter`이고 JPA 엔티티와 Spring Data 리포지토리는 이 패키지 안에서만 보입니다.
 - **연결 지점**: `EditBurstDetectionService`가 쿨다운을 얻은 직후 이력과 요약 작업을 함께(`saveDetected`), `BurstSummaryService`가 요약 시작과 결과를 기록합니다. 두 서비스 모두 포트만 압니다. `recordDetected`는 운영 코드에서 더 이상 부르지 않고 테스트가 이력 행만 만들 때 씁니다.
 - **트랜잭션**: 쓰기 한 번이 짧은 트랜잭션 하나입니다. Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출이 오래 걸리므로, 요약 시작과 완료는 서로 다른 트랜잭션입니다.
 - **실패 격리**: 풀의 연결 대기를 1초로 두어(기본 30초) DB가 죽어도 쓰기 하나가 컨슈머 스레드를 오래 잡지 않습니다. 어댑터가 `DataAccessException`·`TransactionException`을 `TransactionTemplate` 밖에서 잡아 삼키고 지표로만 남깁니다. 예외를 전파하면 감지 단계는 소비된 쿨다운 때문에 속보를 잃고, 요약 단계는 LLM을 다시 부릅니다.

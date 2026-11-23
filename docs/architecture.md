@@ -38,7 +38,9 @@ flowchart TD
     BSC -.->|재시도 소진| SUMDLT["wiki-burst-summary.DLT"]
 ```
 
-수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 먼저 보낸 뒤, 요약 작업을 `wiki-burst-summary`(파티션 1, 복제 1)에 넣습니다. 요약 컨슈머가 그 작업을 한 건씩 처리합니다.
+수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 이력의 요약 대기 행과 요약 작업을 PostgreSQL에 한 트랜잭션으로 저장한 뒤, LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 보냅니다. 요약 작업은 릴레이(3.8절)가 `wiki-burst-summary`(파티션 1, 복제 1)로 내보내고, 요약 컨슈머가 한 건씩 처리합니다.
+
+`WikimediaEditKafkaListener`는 `concurrency`를 지정하지 않아 컨테이너 기본값 1을 씁니다. 그룹 `pelton-group`의 컨슈머 스레드 하나가 `wiki-recentchange` 파티션 3개를 모두 읽습니다(2026-11-23 테스트 로그에서 한 컨슈머가 `wiki-recentchange-0`, `-1`, `-2`를 함께 할당받은 것을 확인). 그래서 편집은 한 스레드에서 차례로 처리되고, 속보 하나의 이력·아웃박스 쓰기가 늦어지면(DB 장애 중 최대 1초) 그동안 모든 편집 처리가 기다립니다. 메시지 키가 `wiki:title`이므로 스레드를 늘려도 같은 문서의 편집은 한 파티션에서 순서대로 처리됩니다.
 
 수집 어댑터(`WikimediaSseIngestAdapter`)는 코어를 거치지 않고 Kafka `wiki-recentchange`에 직접 발행합니다. 이 토픽이 코어 입력 큐이고, 판정은 컨슈머가 `DetectEditBurstUseCase`로 시작하므로, 수집기는 입력 큐의 생산자로 보고 포트를 두지 않았습니다. 수집 단계의 지표와 재연결 정책이 모두 이 어댑터 안에 있어 코어에 올릴 업무 규칙이 없습니다.
 
@@ -141,7 +143,7 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 
 ### 3.5 종료
 
-`server.shutdown=graceful`이고 `spring.lifecycle.timeout-per-shutdown-phase=15s`입니다. `SoundscapeSseBroadcaster.closeAll`은 `@PreDestroy`에서 등록된 `SseEmitter`를 모두 `complete()`한 뒤 목록을 비웁니다. 오래 열린 SSE 연결이 종료 단계를 붙잡지 않게 하려는 처리이며, 종료에 걸리는 시간은 아직 측정하지 않았습니다.
+`server.shutdown=graceful`이고 `spring.lifecycle.timeout-per-shutdown-phase=15s`입니다. `SoundscapeSseBroadcaster.closeAll`은 `@PreDestroy`에서 등록된 `SseEmitter`를 모두 `complete()`한 뒤 목록을 비웁니다. 오래 열린 SSE 연결이 종료 단계를 붙잡지 않게 하려는 처리입니다. 종료 시간을 재는 자동 테스트는 없고, 수동 실행(2026-11-17, README의 수동 E2E 검증)에서 SIGTERM 종료가 한 번은 3초, 한 번은 19초 걸렸습니다. 19초의 원인은 조사하지 않았습니다.
 
 ### 3.6 실패 처리
 
@@ -175,7 +177,7 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 `BurstTaskRelayScheduler`가 `pelton.outbox.relay-delay-ms`(기본 1000) 간격으로 `RelayBurstTasksUseCase.relayPending`을 부릅니다. 간격은 한 회차가 끝난 뒤부터 재므로 회차가 겹치지 않습니다. 코어의 `BurstTaskRelayService`는 아웃박스에서 최대 50건을 저장 순서(`id`)대로 읽어 `BurstTaskPublishPort`로 발행하고, 브로커 응답(최대 10초)을 받으면 그 행을 지웁니다.
 
 - **실패**: 한 작업의 발행이 실패하면 그 회차를 멈추고 남은 작업은 다음 회차로 미룹니다. 브로커가 죽었을 때 작업마다 10초를 기다리지 않으려는 선택입니다. 아웃박스를 읽거나 지우지 못하면 스케줄러가 로그와 `pelton.outbox.relay.failures`만 남기고 다음 회차에 다시 시도합니다.
-- **전달 보장**: 적어도 한 번입니다. 발행 직후 행을 지우기 전에 앱이 죽으면 같은 작업이 두 번 나가고, 요약이 한 번 더 돌며 `summary_attempts`가 하나 늘 수 있습니다. 이력 갱신은 id 기준 단일 UPDATE라 결과는 같습니다.
+- **전달 보장**: 적어도 한 번입니다. 발행 직후 행을 지우기 전에 앱이 죽으면 같은 작업이 두 번 나가고, 요약이 한 번 더 돌며 `summary_attempts`가 하나 늘 수 있습니다. 요약 결과는 id 기준 단일 UPDATE로 덮어쓰므로 행이 늘지 않고 마지막 결과로 남습니다.
 - **DB 장애**: 아웃박스 저장이 실패하면 이력과 요약 작업이 모두 남지 않습니다. 코어는 알림을 보낸 뒤 카드를 `FAILED`로 바꾸고 통계 문구로 확정하며, 어댑터는 `stats_publish_failed`를 올립니다. 복구 뒤에 요약을 만들어 주지는 않습니다.
 - **여러 인스턴스**: 행 잠금이 없어 릴레이가 같은 행을 함께 읽을 수 있습니다. 한 인스턴스를 전제로 합니다.
 
@@ -207,7 +209,7 @@ com.tony.pelton
 │   ├── port/out        WindowStateStorePort, WindowObservation, WindowCounts,
 │   │                   CooldownPort, BurstNotificationPort, EditBroadcastPort,
 │   │                   BurstTaskPublishPort, BurstTaskOutboxPort, BurstHistoryPort,
-│   │                   ArticleSummaryPort, ArticleSummaryResult
+│   │                   ArticleSummaryPort, ArticleSummaryResult, SummaryUnavailableException
 │   └── service         EditBurstDetectionService, BurstSummaryService, BurstTaskRelayService,
 │                       BurstHistoryQueryService
 ├── adapter

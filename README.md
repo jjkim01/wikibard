@@ -46,9 +46,9 @@
 
 1. Wikimedia EventStreams의 `recentchange`를 WebClient SSE로 받아 Kafka `wiki-recentchange`(파티션 3)에 넣습니다.
 2. 리스너가 본문 편집만 걸러 브라우저로 바로 보냅니다. 브라우저는 봇 편집과 사람 편집에 다른 소리를 냅니다.
-3. 판정 코어가 Redis 5분 창으로 속보를 판정하고, 통계 카드를 SSE로 즉시 보냅니다.
-4. 요약 작업은 이력과 같은 트랜잭션으로 PostgreSQL 아웃박스(`burst_task_outbox`)에 먼저 저장하고, 릴레이가 1초마다 Kafka `wiki-burst-summary`(파티션 1)로 내보냅니다. 단일 컨슈머가 MediaWiki API(최대 2회)로 변경 내용을 모으고, Spring AI로 두 줄 요약을 만들어 카드를 갱신합니다.
-5. 속보를 판정한 순간 PostgreSQL `burst_history`에 요약 대기 행을 남기고(요약 작업과 한 트랜잭션), 요약을 시작하고 끝낼 때마다 같은 행을 갱신합니다. `GET /api/bursts`로 최근 이력을 봅니다.
+3. 판정 코어가 Redis 5분 창으로 속보를 판정합니다. 속보이면 PostgreSQL `burst_history`의 요약 대기 행과 요약 작업 행(`burst_task_outbox`)을 한 트랜잭션으로 저장한 뒤, LLM을 기다리지 않고 통계 카드를 SSE로 보냅니다.
+4. 릴레이가 1초마다 아웃박스의 요약 작업을 Kafka `wiki-burst-summary`(파티션 1)로 내보내고 행을 지웁니다. 단일 컨슈머가 MediaWiki API(최대 2회)로 변경 내용을 모으고, Spring AI로 두 줄 요약을 만들어 카드를 갱신합니다.
+5. 요약을 시작하고 끝낼 때마다 같은 이력 행을 갱신합니다. `GET /api/bursts`로 최근 이력을 봅니다.
 
 수집 연결이 끊기면 재연결 대기는 `transientErrors(true)`로 연속 실패만 셉니다. Wikimedia는 서버에서 약 15분마다 연결을 끊고(출처: wikitech EventStreams 문서), 다시 붙을 때는 `Last-Event-ID`로 이어 받습니다.
 
@@ -226,7 +226,7 @@ flowchart LR
 ### 4. 이력과 요약 작업은 PostgreSQL에 함께 남기고, 요약 작업은 아웃박스로 내보낸다
 
 - **선택**: 속보 1건을 1행으로 저장하고, 쓰기 한 번을 짧은 트랜잭션 하나로 끝냅니다. 식별자는 DB 시퀀스가 아니라 코어가 만드는 UUID입니다. 감지 때는 이력 행과 요약 작업 행(`burst_task_outbox`)을 한 트랜잭션으로 저장하고(`BurstTaskOutboxPort.saveDetected`), `BurstTaskRelayScheduler`가 1초마다 아웃박스를 저장 순서대로 읽어 Kafka로 발행한 뒤 행을 지웁니다. 쓰기 실패는 어댑터가 삼키고 `pelton.history.write.failures`로만 셉니다. 풀의 연결 대기 시간은 기본 30초에서 1초로 줄였습니다.
-- **얻은 것**: 이력과 요약 요청이 함께 저장되거나 함께 저장되지 않으므로, 앱이 감지와 발행 사이에 죽어도 이력만 남고 요약 요청이 사라지는 일이 없습니다. 발행에 실패하면 행이 아웃박스에 남아 다음 회차에 다시 나갑니다. Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출은 1초 이상 걸립니다. 요약 시작과 완료를 서로 다른 트랜잭션으로 나눠 DB 커넥션을 LLM 호출 동안 잡지 않습니다. 이력 쓰기가 실패해도 쿨다운은 이미 소비되었으므로 예외를 전파하면 속보가 유실되는데, 삼키면 알림은 이어지고 카드는 통계 문구로 확정됩니다. 갱신은 id 기준 단일 UPDATE라 Kafka 재전달과 수동 재시도에도 같은 결과입니다.
+- **얻은 것**: 이력과 요약 요청이 함께 저장되거나 함께 저장되지 않으므로, 앱이 감지와 발행 사이에 죽어도 이력만 남고 요약 요청이 사라지는 일이 없습니다. 발행에 실패하면 행이 아웃박스에 남아 다음 회차에 다시 나갑니다. Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출은 1초 이상 걸립니다. 요약 시작과 완료를 서로 다른 트랜잭션으로 나눠 DB 커넥션을 LLM 호출 동안 잡지 않습니다. 이력 쓰기가 실패해도 쿨다운은 이미 소비되었으므로 예외를 전파하면 속보가 유실되는데, 삼키면 알림은 이어지고 카드는 통계 문구로 확정됩니다. 요약 결과 기록은 id 기준 단일 UPDATE라 Kafka 재전달과 수동 재시도에도 행이 늘지 않고 마지막 결과로 남습니다. 요약 시작 기록은 시도 횟수를 세는 용도라 재전달마다 `summary_attempts`가 하나씩 늘어납니다.
 - **대가**: 요약 요청이 DB에 의존하게 되었습니다. 감지 때 DB에 저장하지 못하면 이력도 요약 작업도 남지 않고, 알림은 나가되 카드는 통계 문구로 확정됩니다(`stats_publish_failed`로 셉니다). 요약이 DB 복구 뒤로 미뤄지는 것이 아니라 그 속보의 요약이 없어집니다. 연결 대기를 1초로 줄였으므로 순간적인 연결 부족에도 같은 일이 생길 수 있고, DB가 죽어 있는 동안에는 쓰기마다 최대 1초를 씁니다(회로 차단기 없음). 릴레이는 적어도 한 번(at-least-once) 발행하므로 발행 직후 삭제 전에 앱이 죽으면 같은 작업이 두 번 나가 요약이 한 번 더 돌고 `summary_attempts`가 하나 늘 수 있습니다. 앱 인스턴스를 여러 개 띄우면 릴레이끼리 같은 행을 읽을 수 있습니다(행 잠금 없음). 한 작업의 발행이 실패하면 그 회차의 나머지 작업은 다음 회차로 미룹니다. 요약은 최대 약 1초(릴레이 주기) 늦게 시작합니다.
 - **다음 단계**: 여러 인스턴스를 띄우면 `FOR UPDATE SKIP LOCKED`로 행을 점유하는 방식을 검토합니다. 쌓인 아웃박스 행 수를 지표로 노출하는 것도 후보입니다. 이력이 커지면 `detected_at` 기준 파티셔닝이나 보관 기간 정리를 검토합니다.
 
@@ -359,7 +359,7 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 | `pelton.ingest.events` | Counter | `result` = `published` / `filtered` / `parse_failed` | 수집 이벤트를 발행·제외·파싱 실패로 구분 |
 | `pelton.ingest.publish.failures` | Counter | 없음 | 수집 Kafka 발행 콜백의 실패. `published`와 따로 셉니다 |
 | `pelton.ingest.sse.connections` | Counter | 없음 | SSE 연결마다 첫 이벤트를 받은 횟수 |
-| `pelton.history.write.failures` | Counter | `operation` = `record_detected` / `record_processing` / `record_summary` | 삼킨 이력 쓰기 실패 |
+| `pelton.history.write.failures` | Counter | `operation` = `record_detected` / `record_processing` / `record_summary` / `outbox_save` | 삼킨 DB 쓰기 실패. `record_detected`는 감지 때 이력과 요약 작업을 함께 저장하지 못한 경우, `outbox_save`는 수동 재시도의 요약 작업만 저장하지 못한 경우 |
 | `pelton.consume.events` | Counter | `result` = `article` / `skipped` | 본문 편집을 코어까지 처리한 횟수와, 본문이 아니어서 건너뛴 횟수 |
 
 요약 성공률은 `ai` / (`ai` + `stats_empty` + `stats_exhausted` + `stats_publish_failed`)이고, 통계 폴백 비율은 1 − 성공률입니다. 수집 처리량은 두 시점의 `pelton.ingest.events{result=published}` 차이 ÷ 간격(초)입니다.
@@ -379,7 +379,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 ./gradlew test       # 통합 테스트 포함, Docker 실행 중이어야 함
 ```
 
-아래 개수는 2026-11-19 아웃박스를 반영한 작업 트리 기준 `./gradlew test` 실행 결과(136개, 실패 0)입니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
+아래 개수는 2026-11-23 커밋 `e9b3afd`에서 `./gradlew test --rerun-tasks`를 실행한 결과(136개, 실패 0)이고, 클래스별 개수도 실행 결과와 같습니다. 통합 테스트는 Kafka, Redis, PostgreSQL을 Testcontainers로 띄웁니다.
 
 | 테스트 | 대상 | 방식 | 개수 |
 | :--- | :--- | :--- | ---: |
@@ -404,7 +404,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `RedisRoundTripIT` | 이벤트 한 건의 Redis 템플릿 호출 수 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `RedisCooldownAdapterIT` | until 시각의 재오픈, 연결이 다른 클라이언트 둘 중 하나만 획득, Redis TTL 만료, `PX` 남은 시간 | Testcontainers + `@ServiceConnection`, 태그 `integration` | 4 |
 | `BurstHistorySchemaIT` | Flyway 적용 후 인덱스, 상태·사유 CHECK 제약 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 4 |
-| `BurstHistoryJpaAdapterIT` | 시도 횟수, 요약 완료·폴백, 같은 호출 반복의 멱등성, 최근순과 limit, 없는 행 갱신(이력 행은 리포지토리로 직접 심음) | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 6 |
+| `BurstHistoryJpaAdapterIT` | 시도 횟수, 요약 완료·폴백, 같은 요약 결과를 반복 기록해도 같은 행, 최근순과 limit, 없는 행 갱신(이력 행은 리포지토리로 직접 심음) | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 6 |
 | `BurstTaskOutboxJpaAdapterIT` | 이력(`PENDING`)과 작업을 함께 저장, 이력 삽입이 실패하면 둘 다 저장하지 않음과 지표, `burstId`가 없는 작업만 저장, 저장 순서와 limit, 발행한 작업 삭제 | `@DataJpaTest` + PostgreSQL Testcontainers, 태그 `integration` | 5 |
 | `BurstHistoryOutageIT` | DB를 중지한 뒤 이력 쓰기 두 번과 아웃박스 쓰기 한 번이 5초 안에 끝나고 실패를 삼키며 지표를 올림(연결 대기 30초로 되돌리면 실패) | 전용 PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `BurstSummaryKafkaRoundTripIT` | 아웃박스에 저장한 요약 작업이 릴레이를 거쳐 도착한 뒤 `PROCESSING`과 카드 갱신, 이력 `COMPLETED` | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
@@ -414,7 +414,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 
 ### 수동 E2E 검증
 
-자동 테스트와 별도로 실제 Wikimedia 스트림, 로컬 Kafka·Redis·PostgreSQL, Groq 키로 앱을 띄워 확인했습니다(2026-11-17, 로컬 macOS, 각 약 8분). 자동화된 합격 기준이 있는 인수 테스트가 아니라 개발자가 직접 한 실행 검증입니다.
+자동 테스트와 별도로 실제 Wikimedia 스트림, 로컬 Kafka·Redis·PostgreSQL, Groq 키로 앱을 띄워 확인했습니다(2026-11-17, 로컬 macOS, 각 약 8분). 자동화된 합격 기준이 있는 인수 테스트가 아니라 개발자가 직접 한 실행 검증입니다. 아웃박스(2026-11-19, `V2`)를 넣기 전 코드로 한 실행이며, 아웃박스 도입 뒤에는 다시 하지 않았습니다. 그래서 아래 결과에는 릴레이를 거치는 경로가 들어 있지 않습니다.
 
 | 확인한 것 | 결과 |
 | :--- | :--- |
@@ -447,6 +447,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 - **로컬 데모 범위**: 수동 재시도 API에는 인증, 검증, 속도 제한이 없습니다. Actuator `metrics`도 인증 없이 열려 있습니다. Howler는 cdnjs에서 `integrity` 없이 불러오고, 브라우저의 SSE `JSON.parse`에는 예외 처리가 없습니다.
 - **이력 공백과 요약 누락**: 이력 쓰기는 실패하면 삼키므로(쓰기당 최대 1초) DB 장애 구간의 속보는 카드에는 나가도 이력에 행이 없고, 그 속보의 요약 작업도 만들어지지 않아 카드는 통계 문구로 끝납니다. 아웃박스는 이력과 요약 작업의 원자성만 보장하며, DB가 죽은 동안의 요약을 복구 뒤에 만들어 주지는 않습니다.
 - **아웃박스 한계**: 발행은 적어도 한 번이라 중복될 수 있고, 여러 인스턴스를 띄우면 릴레이가 같은 행을 읽을 수 있습니다. 쌓인 행 수 지표와 장기 정체 알림이 없습니다.
+- **편집 리스너 스레드 하나**: `WikimediaEditKafkaListener`는 `concurrency`를 지정하지 않아 컨테이너 기본값 1을 씁니다. 스레드 하나가 `wiki-recentchange` 파티션 3개를 모두 읽으므로(2026-11-23 테스트 로그에서 확인), 속보 하나의 DB 쓰기가 늦어지면(장애 중 최대 1초) 그동안 모든 편집 처리가 기다립니다. 파티션 3개는 스레드를 늘릴 여지로 남아 있습니다.
 - **이력 조회 범위**: `GET /api/bursts`는 최근순 목록만 있고 인증, 페이지네이션, 문서별 필터가 없습니다. 이력 보관 기간 정리도 없습니다.
 - **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
 

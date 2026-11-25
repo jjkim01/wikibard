@@ -449,7 +449,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 - **아웃박스 한계**: 발행은 적어도 한 번이라 중복될 수 있고, 여러 인스턴스를 띄우면 릴레이가 같은 행을 읽을 수 있습니다. 쌓인 행 수 지표와 장기 정체 알림이 없습니다.
 - **편집 리스너 스레드 하나**: `WikimediaEditKafkaListener`는 `concurrency`를 지정하지 않아 컨테이너 기본값 1을 씁니다. 스레드 하나가 `wiki-recentchange` 파티션 3개를 모두 읽으므로(2026-11-23 테스트 로그에서 확인), 속보 하나의 DB 쓰기가 늦어지면(장애 중 최대 1초) 그동안 모든 편집 처리가 기다립니다. 파티션 3개는 스레드를 늘릴 여지로 남아 있습니다.
 - **이력 조회 범위**: `GET /api/bursts`는 최근순 목록만 있고 인증, 페이지네이션, 문서별 필터가 없습니다. 이력 보관 기간 정리도 없습니다.
-- **CI**: 아직 구성하지 않았습니다. 테스트는 로컬에서 실행합니다.
+- **CI**: GitHub Actions(`.github/workflows/test.yml`)가 push와 pull_request마다 JDK 21로 `./gradlew test`를 실행하고, Testcontainers는 러너의 Docker를 씁니다. 테스트만 돌리며 정적 분석, 커버리지, 배포 단계는 없습니다.
 
 **다음 단계 (2026-11 기준)**
 

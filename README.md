@@ -17,7 +17,7 @@ Java 21 · Spring Boot 4.1 · Kafka · Redis · PostgreSQL · Spring AI(Groq)
 
 ```mermaid
 flowchart TD
-  WM["위키백과<br/>실시간 편집 스트림"] --> K1[("Kafka<br/>편집 이벤트 큐")]
+  WM["위키백과<br/>편집 스트림"] --> K1[("Kafka<br/>편집 이벤트 큐")]
   K1 --> CORE["급증 판정<br/>Redis에 최근 5분 편집 기록"]
   CORE -->|"편집 음, 급증 카드"| UI["브라우저"]
   CORE -->|"이력과 요약 요청 저장"| PG[("PostgreSQL")]

@@ -1,26 +1,26 @@
 services:
   redis:
     image: redis:7-alpine
-    container_name: pelton-redis
+    container_name: wikibard-redis
     ports:
       - "6379:6379"
 
   postgres:
     image: postgres:16-alpine
-    container_name: pelton-postgres
+    container_name: wikibard-postgres
     ports:
       - "5432:5432"
     environment:
-      POSTGRES_DB: pelton
-      POSTGRES_USER: pelton
-      POSTGRES_PASSWORD: ${PELTON_DB_PASSWORD:?PELTON_DB_PASSWORD 환경 변수를 설정하세요}
+      POSTGRES_DB: wikibard
+      POSTGRES_USER: wikibard
+      POSTGRES_PASSWORD: ${WIKIBARD_DB_PASSWORD:?WIKIBARD_DB_PASSWORD 환경 변수를 설정하세요}
     volumes:
-      - pelton-postgres-data:/var/lib/postgresql/data
+      - wikibard-postgres-data:/var/lib/postgresql/data
 
   kafka:
     image: apache/kafka:3.8.0
-    hostname: pelton-kafka
-    container_name: pelton-kafka
+    hostname: wikibard-kafka
+    container_name: wikibard-kafka
     ports:
       - "9092:9092"
     environment:
@@ -28,10 +28,10 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_LISTENERS: CONTROLLER://:29093,PLAINTEXT://:19092,PLAINTEXT_HOST://:9092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://pelton-kafka:19092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://wikibard-kafka:19092,PLAINTEXT_HOST://localhost:9092
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@pelton-kafka:29093
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@wikibard-kafka:29093
       CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
@@ -40,4 +40,4 @@ services:
       KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
 
 volumes:
-  pelton-postgres-data:
+  wikibard-postgres-data:

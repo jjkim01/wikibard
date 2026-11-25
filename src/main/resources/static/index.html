@@ -9,7 +9,7 @@
 				return;
 			}
 			var context = new Context();
-			window.__peltonAudio = context;
+			window.__wikibardAudio = context;
 			function prime() {
 				try {
 					var buffer = context.createBuffer(1, 1, context.sampleRate);
@@ -32,7 +32,7 @@
 		})();
 	</script>
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>펠톤 사운드스케이프</title>
+	<title>위키바드 사운드스케이프</title>
 	<style>
 		:root {
 			color-scheme: dark;
@@ -288,7 +288,7 @@
 </head>
 <body>
 	<header>
-		<h1>펠톤</h1>
+		<h1>위키바드</h1>
 		<p id="status">편집을 듣는 중</p>
 		<div id="pulse" class="pulse" aria-hidden="true"></div>
 		<div class="controls">
@@ -472,7 +472,7 @@
 				clearTimeout(Howler._suspendTimer);
 				Howler._suspendTimer = null;
 			}
-			const early = window.__peltonAudio;
+			const early = window.__wikibardAudio;
 			if (!early) {
 				return;
 			}

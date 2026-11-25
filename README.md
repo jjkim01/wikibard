@@ -1,4 +1,4 @@
-# Pelton
+# Wikibard
 
 전 세계 위키백과 편집 스트림에서 편집이 몰리는 문서를 실시간으로 잡아, 소리와 두 줄 요약으로 알려 주고 PostgreSQL에 이력으로 남기는 Kafka·Redis·Spring AI 스트리밍 시스템입니다.
 
@@ -52,7 +52,7 @@
 
 수집 연결이 끊기면 재연결 대기는 `transientErrors(true)`로 연속 실패만 셉니다. Wikimedia는 서버에서 약 15분마다 연결을 끊고(출처: wikitech EventStreams 문서), 다시 붙을 때는 `Last-Event-ID`로 이어 받습니다.
 
-서버가 남기는 로그(콘솔과 `logs/pelton.log` 모두)와 카드 문구의 형식은 다음과 같습니다(코드 기준, 값은 실행마다 다릅니다).
+서버가 남기는 로그(콘솔과 `logs/wikibard.log` 모두)와 카드 문구의 형식은 다음과 같습니다(코드 기준, 값은 실행마다 다릅니다).
 
 ```text
 [BURST-TASK-QUEUE] wait={큐 대기 ms}ms title={문서 제목}
@@ -67,7 +67,7 @@
 ```bash
 # 1) 이력 DB 비밀번호를 정하고 Redis, Kafka, PostgreSQL을 띄웁니다
 #    (docker-compose.yml: redis:7-alpine 6379, apache/kafka:3.8.0 9092, postgres:16-alpine 5432)
-export PELTON_DB_PASSWORD=...
+export WIKIBARD_DB_PASSWORD=...
 docker compose up -d
 
 # 2) LLM 키(선택). 키가 없으면 AI 요약 없이 통계 문구로 동작합니다. 키 값은 커밋하지 않습니다.
@@ -80,11 +80,11 @@ export GROQ_API_KEY=...
 ```
 
 - 토픽 `wiki-recentchange`(파티션 3)와 `wiki-burst-summary`(파티션 1), 각각의 DLT(`.DLT`, 원본과 같은 파티션 수)는 `KafkaConfig`의 `NewTopic` 빈으로 앱 시작 시 만들어집니다.
-- 로그는 `logs/pelton.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관). 테스트는 이 파일에 쓰지 않습니다.
+- 로그는 `logs/wikibard.log`에 남깁니다(일 단위·10MB 롤링, 7일 보관). 테스트는 이 파일에 쓰지 않습니다.
 - 실행 중 지표는 `http://localhost:8080/actuator/metrics`에서 봅니다(노출 범위: `health`, `metrics`).
-- 같은 셸에서 `PELTON_DB_PASSWORD`를 내보낸 채 실행해야 앱이 DB에 접속합니다. 스키마는 시작할 때 Flyway가 적용합니다.
+- 같은 셸에서 `WIKIBARD_DB_PASSWORD`를 내보낸 채 실행해야 앱이 DB에 접속합니다. 스키마는 시작할 때 Flyway가 적용합니다.
 - 이력 확인: `curl -s 'localhost:8080/api/bursts?limit=5'`
-- Wikimedia 수집은 `pelton.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
+- Wikimedia 수집은 `wikibard.ingest.wikimedia.enabled=false`로 끌 수 있습니다(통합 테스트에서 사용합니다).
 
 ## 아키텍처
 
@@ -140,7 +140,7 @@ flowchart LR
 | `adapter.outbound.jpa` | PostgreSQL 이력 저장과 아웃박스(`BurstTaskOutboxJpaAdapter`) | 코어의 `port.out`·`model` |
 | `adapter.outbound.sse` | 브라우저로 속보·편집 푸시 | 코어의 `port.out`·`model` |
 | `adapter.outbound.ai` | Spring AI(Groq) 요약 | 코어의 `port.out`·`model` |
-| `adapter.shared` | 어댑터끼리 함께 쓰는 값 두 가지: 화면 SSE 연결 목록, Micrometer 지표 이름. Kafka 토픽 이름은 `application.properties`(`pelton.kafka.topic.*`)에서 읽습니다. | 코어 모델 |
+| `adapter.shared` | 어댑터끼리 함께 쓰는 값 두 가지: 화면 SSE 연결 목록, Micrometer 지표 이름. Kafka 토픽 이름은 `application.properties`(`wikibard.kafka.topic.*`)에서 읽습니다. | 코어 모델 |
 | `config` | 빈 조립(`CoreConfig`), Kafka 토픽·에러 핸들러, 시계, 지표 등록 | 전부 |
 
 규칙은 `HexagonalArchitectureTest`가 검증합니다.
@@ -225,7 +225,7 @@ flowchart LR
 
 ### 4. 이력과 요약 작업은 PostgreSQL에 함께 남기고, 요약 작업은 아웃박스로 내보낸다
 
-- **선택**: 속보 1건을 1행으로 저장하고, 쓰기 한 번을 짧은 트랜잭션 하나로 끝냅니다. 식별자는 DB 시퀀스가 아니라 코어가 만드는 UUID입니다. 감지 때는 이력 행과 요약 작업 행(`burst_task_outbox`)을 한 트랜잭션으로 저장하고(`BurstTaskOutboxPort.saveDetected`), `BurstTaskRelayScheduler`가 1초마다 아웃박스를 저장 순서대로 읽어 Kafka로 발행한 뒤 행을 지웁니다. 쓰기 실패는 어댑터가 삼키고 `pelton.history.write.failures`로만 셉니다. 풀의 연결 대기 시간은 기본 30초에서 1초로 줄였습니다.
+- **선택**: 속보 1건을 1행으로 저장하고, 쓰기 한 번을 짧은 트랜잭션 하나로 끝냅니다. 식별자는 DB 시퀀스가 아니라 코어가 만드는 UUID입니다. 감지 때는 이력 행과 요약 작업 행(`burst_task_outbox`)을 한 트랜잭션으로 저장하고(`BurstTaskOutboxPort.saveDetected`), `BurstTaskRelayScheduler`가 1초마다 아웃박스를 저장 순서대로 읽어 Kafka로 발행한 뒤 행을 지웁니다. 쓰기 실패는 어댑터가 삼키고 `wikibard.history.write.failures`로만 셉니다. 풀의 연결 대기 시간은 기본 30초에서 1초로 줄였습니다.
 - **얻은 것**: 이력과 요약 요청이 함께 저장되거나 함께 저장되지 않으므로, 앱이 감지와 발행 사이에 죽어도 이력만 남고 요약 요청이 사라지는 일이 없습니다. 발행에 실패하면 행이 아웃박스에 남아 다음 회차에 다시 나갑니다. Kafka, Redis, LLM 호출은 JPA 트랜잭션에 참여할 수 없고 LLM 호출은 1초 이상 걸립니다. 요약 시작과 완료를 서로 다른 트랜잭션으로 나눠 DB 커넥션을 LLM 호출 동안 잡지 않습니다. 이력 쓰기가 실패해도 쿨다운은 이미 소비되었으므로 예외를 전파하면 속보가 유실되는데, 삼키면 알림은 이어지고 카드는 통계 문구로 확정됩니다. 요약 결과 기록은 id 기준 단일 UPDATE라 Kafka 재전달과 수동 재시도에도 행이 늘지 않고 마지막 결과로 남습니다. 요약 시작 기록은 시도 횟수를 세는 용도라 재전달마다 `summary_attempts`가 하나씩 늘어납니다.
 - **대가**: 요약 요청이 DB에 의존하게 되었습니다. 감지 때 DB에 저장하지 못하면 이력도 요약 작업도 남지 않고, 알림은 나가되 카드는 통계 문구로 확정됩니다(`stats_publish_failed`로 셉니다). 요약이 DB 복구 뒤로 미뤄지는 것이 아니라 그 속보의 요약이 없어집니다. 연결 대기를 1초로 줄였으므로 순간적인 연결 부족에도 같은 일이 생길 수 있고, DB가 죽어 있는 동안에는 쓰기마다 최대 1초를 씁니다(회로 차단기 없음). 릴레이는 적어도 한 번(at-least-once) 발행하므로 발행 직후 삭제 전에 앱이 죽으면 같은 작업이 두 번 나가 요약이 한 번 더 돌고 `summary_attempts`가 하나 늘 수 있습니다. 앱 인스턴스를 여러 개 띄우면 릴레이끼리 같은 행을 읽을 수 있습니다(행 잠금 없음). 한 작업의 발행이 실패하면 그 회차의 나머지 작업은 다음 회차로 미룹니다. 요약은 최대 약 1초(릴레이 주기) 늦게 시작합니다.
 - **다음 단계**: 여러 인스턴스를 띄우면 `FOR UPDATE SKIP LOCKED`로 행을 점유하는 방식을 검토합니다. 쌓인 아웃박스 행 수를 지표로 노출하는 것도 후보입니다. 이력이 커지면 `detected_at` 기준 파티셔닝이나 보관 기간 정리를 검토합니다.
@@ -349,27 +349,27 @@ MediaWiki 호출 두 번(리비전 조회 + compare)의 중앙값 합은 약 1.0
 
 | 이름 | 종류 | 태그 | 의미 |
 | :--- | :--- | :--- | :--- |
-| `pelton.summary.outcome` | Counter | `result` = `ai` / `stats_empty` / `stats_exhausted` / `stats_publish_failed` | 요약 작업 하나가 끝난 방식. `stats_publish_failed`는 요약 작업을 아웃박스에 저장하지 못한 경우 |
-| `pelton.summary.duration` | Timer | 없음 | AI 요약 성공 1회의 소요 |
-| `pelton.summary.queue.wait` | Timer | 없음 | 요약 큐 대기 |
-| `pelton.outbox.relayed` | Counter | 없음 | 아웃박스에서 Kafka로 발행하고 지운 작업 수 |
-| `pelton.outbox.relay.failures` | Counter | 없음 | 발행 실패로 회차를 멈췄거나 아웃박스를 읽고 지우지 못한 횟수 |
-| `pelton.kafka.delivery.failures` | Counter | `topic` = `wiki-recentchange` / `wiki-burst-summary` | 에러 핸들러 재시도 리스너 호출 1회 |
-| `pelton.kafka.dlt` | Counter | `topic` = 위 두 원본 토픽 | DLT 발행이 성공한 레코드 |
-| `pelton.ingest.events` | Counter | `result` = `published` / `filtered` / `parse_failed` | 수집 이벤트를 발행·제외·파싱 실패로 구분 |
-| `pelton.ingest.publish.failures` | Counter | 없음 | 수집 Kafka 발행 콜백의 실패. `published`와 따로 셉니다 |
-| `pelton.ingest.sse.connections` | Counter | 없음 | SSE 연결마다 첫 이벤트를 받은 횟수 |
-| `pelton.history.write.failures` | Counter | `operation` = `record_detected` / `record_processing` / `record_summary` / `outbox_save` | 삼킨 DB 쓰기 실패. `record_detected`는 감지 때 이력과 요약 작업을 함께 저장하지 못한 경우, `outbox_save`는 수동 재시도의 요약 작업만 저장하지 못한 경우 |
-| `pelton.consume.events` | Counter | `result` = `article` / `skipped` | 본문 편집을 코어까지 처리한 횟수와, 본문이 아니어서 건너뛴 횟수 |
+| `wikibard.summary.outcome` | Counter | `result` = `ai` / `stats_empty` / `stats_exhausted` / `stats_publish_failed` | 요약 작업 하나가 끝난 방식. `stats_publish_failed`는 요약 작업을 아웃박스에 저장하지 못한 경우 |
+| `wikibard.summary.duration` | Timer | 없음 | AI 요약 성공 1회의 소요 |
+| `wikibard.summary.queue.wait` | Timer | 없음 | 요약 큐 대기 |
+| `wikibard.outbox.relayed` | Counter | 없음 | 아웃박스에서 Kafka로 발행하고 지운 작업 수 |
+| `wikibard.outbox.relay.failures` | Counter | 없음 | 발행 실패로 회차를 멈췄거나 아웃박스를 읽고 지우지 못한 횟수 |
+| `wikibard.kafka.delivery.failures` | Counter | `topic` = `wiki-recentchange` / `wiki-burst-summary` | 에러 핸들러 재시도 리스너 호출 1회 |
+| `wikibard.kafka.dlt` | Counter | `topic` = 위 두 원본 토픽 | DLT 발행이 성공한 레코드 |
+| `wikibard.ingest.events` | Counter | `result` = `published` / `filtered` / `parse_failed` | 수집 이벤트를 발행·제외·파싱 실패로 구분 |
+| `wikibard.ingest.publish.failures` | Counter | 없음 | 수집 Kafka 발행 콜백의 실패. `published`와 따로 셉니다 |
+| `wikibard.ingest.sse.connections` | Counter | 없음 | SSE 연결마다 첫 이벤트를 받은 횟수 |
+| `wikibard.history.write.failures` | Counter | `operation` = `record_detected` / `record_processing` / `record_summary` / `outbox_save` | 삼킨 DB 쓰기 실패. `record_detected`는 감지 때 이력과 요약 작업을 함께 저장하지 못한 경우, `outbox_save`는 수동 재시도의 요약 작업만 저장하지 못한 경우 |
+| `wikibard.consume.events` | Counter | `result` = `article` / `skipped` | 본문 편집을 코어까지 처리한 횟수와, 본문이 아니어서 건너뛴 횟수 |
 
-요약 성공률은 `ai` / (`ai` + `stats_empty` + `stats_exhausted` + `stats_publish_failed`)이고, 통계 폴백 비율은 1 − 성공률입니다. 수집 처리량은 두 시점의 `pelton.ingest.events{result=published}` 차이 ÷ 간격(초)입니다.
+요약 성공률은 `ai` / (`ai` + `stats_empty` + `stats_exhausted` + `stats_publish_failed`)이고, 통계 폴백 비율은 1 − 성공률입니다. 수집 처리량은 두 시점의 `wikibard.ingest.events{result=published}` 차이 ÷ 간격(초)입니다.
 
 이 지표로 잰 실행 결과는 아직 없습니다. 앞의 지연 표 값은 로그에서 뽑은 것입니다.
 
-한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 재시도 소진 시 DLT와 `stats_exhausted`가 함께 오르는 것을 `KafkaDeadLetterIT`로 확인합니다. 수집의 발행·제외·파싱 실패와 소비의 본문·건너뜀은 `WikimediaSseIngestAdapterTest`, `WikimediaEditKafkaListenerTest`로 확인합니다.
+한 요약 작업은 `wikibard.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 재시도 소진 시 DLT와 `stats_exhausted`가 함께 오르는 것을 `KafkaDeadLetterIT`로 확인합니다. 수집의 발행·제외·파싱 실패와 소비의 본문·건너뜀은 `WikimediaSseIngestAdapterTest`, `WikimediaEditKafkaListenerTest`로 확인합니다.
 
 ```bash
-curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
+curl -s localhost:8080/actuator/metrics/wikibard.summary.outcome?tag=result:ai
 ```
 
 ## 테스트
@@ -410,7 +410,7 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `BurstSummaryKafkaRoundTripIT` | 아웃박스에 저장한 요약 작업이 릴레이를 거쳐 도착한 뒤 `PROCESSING`과 카드 갱신, 이력 `COMPLETED` | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
 | `KafkaDeadLetterIT` | 재시도 불가 메시지의 즉시 DLT와 outcome 없음, 시도 2회(재시도 1회) 후 DLT·`stats_exhausted`·`ai`·`delivery.failures`와 이력 `FALLBACK`(시도 2회)·`COMPLETED`, recentchange DLT 파티션 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 3 |
 | `BurstHistoryFlowIT` | 편집 3건 처리 → 속보 판정 → 아웃박스 → 릴레이 → 요약 큐 → 이력 `COMPLETED`까지 한 흐름 | Kafka·Redis·PostgreSQL Testcontainers, 태그 `integration` | 1 |
-| `PeltonApplicationTests` | 스프링 컨텍스트 로딩, `/actuator/metrics`의 요약 결과·소비 지표, `/api/bursts` 응답 | `@SpringBootTest(webEnvironment = RANDOM_PORT)`, 태그 `integration`. Docker가 있어야 통과 | 3 |
+| `WikibardApplicationTests` | 스프링 컨텍스트 로딩, `/actuator/metrics`의 요약 결과·소비 지표, `/api/bursts` 응답 | `@SpringBootTest(webEnvironment = RANDOM_PORT)`, 태그 `integration`. Docker가 있어야 통과 | 3 |
 
 ### 수동 E2E 검증
 
@@ -491,10 +491,10 @@ curl -s localhost:8080/actuator/metrics/pelton.summary.outcome?tag=result:ai
 | `GROQ_API_KEY` | LLM API 키 (`spring.ai.openai.api-key`) | 선택. 없으면 AI 요약을 건너뛰고 통계 문구로 폴백 |
 | `GROQ_BASE_URL` | OpenAI 호환 엔드포인트 (기본 Groq) | 선택 |
 | `GROQ_AI_MODEL` | 요약 모델 이름 (기본 `openai/gpt-oss-120b`) | 선택 |
-| `PELTON_CONTACT` | MediaWiki API 호출의 User-Agent에 붙일 연락처(이메일 또는 URL). 없으면 저장소 주소만 보냄 | 선택 |
-| `PELTON_DB_PASSWORD` | PostgreSQL 비밀번호. 기본값이 없고, `docker compose`도 값이 없으면 기동을 거부 | 필수 |
-| `PELTON_DB_URL` | JDBC URL (기본 `jdbc:postgresql://localhost:5432/pelton`) | 선택 |
-| `PELTON_DB_USER` | DB 사용자 (기본 `pelton`) | 선택 |
+| `WIKIBARD_CONTACT` | MediaWiki API 호출의 User-Agent에 붙일 연락처(이메일 또는 URL). 없으면 저장소 주소만 보냄 | 선택 |
+| `WIKIBARD_DB_PASSWORD` | PostgreSQL 비밀번호. 기본값이 없고, `docker compose`도 값이 없으면 기동을 거부 | 필수 |
+| `WIKIBARD_DB_URL` | JDBC URL (기본 `jdbc:postgresql://localhost:5432/wikibard`) | 선택 |
+| `WIKIBARD_DB_USER` | DB 사용자 (기본 `wikibard`) | 선택 |
 
 Kafka 주소(`localhost:9092`)는 `application.properties`에 있고, Redis는 Spring Boot 기본값(`localhost:6379`)을 씁니다. HTTP 포트는 Spring 기본값 8080을 씁니다.
 

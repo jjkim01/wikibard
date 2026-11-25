@@ -1,6 +1,6 @@
-# 펠톤 (Pelton) 아키텍처
+# 위키바드 (Wikibard) 아키텍처
 
-> **기본 패키지**: `com.tony.pelton`  
+> **기본 패키지**: `com.tony.wikibard`  
 > **기반 기술**: Spring Boot 4.1.2, Java 21, WebFlux, Kafka, Redis, PostgreSQL(JPA, Flyway), Servlet SSE, Web Audio, Spring AI
 
 README의 요약 다이어그램을 어댑터 단위로 풀어 쓴 문서입니다. 구간별 소요 시간은 README의 [측정](../README.md#측정) 절에 정리했습니다.
@@ -40,11 +40,11 @@ flowchart TD
 
 수집은 WebClient SSE로 하고, Kafka 토픽 `wiki-recentchange`(파티션 3, 복제 1)에 넣습니다. 본문 편집은 브라우저에 `edit` 이벤트로 바로 보내고, 속보 여부는 코어가 Redis ZSET 슬라이딩 윈도우로 판정합니다. 속보로 판정되면 이력의 요약 대기 행과 요약 작업을 PostgreSQL에 한 트랜잭션으로 저장한 뒤, LLM을 기다리지 않고 같은 호출 안에서 통계 문구를 SSE `burst`로 보냅니다. 요약 작업은 릴레이(3.8절)가 `wiki-burst-summary`(파티션 1, 복제 1)로 내보내고, 요약 컨슈머가 한 건씩 처리합니다.
 
-`WikimediaEditKafkaListener`는 `concurrency`를 지정하지 않아 컨테이너 기본값 1을 씁니다. 그룹 `pelton-group`의 컨슈머 스레드 하나가 `wiki-recentchange` 파티션 3개를 모두 읽습니다(2026-11-23 테스트 로그에서 한 컨슈머가 `wiki-recentchange-0`, `-1`, `-2`를 함께 할당받은 것을 확인). 그래서 편집은 한 스레드에서 차례로 처리되고, 속보 하나의 이력·아웃박스 쓰기가 늦어지면(DB 장애 중 최대 1초) 그동안 모든 편집 처리가 기다립니다. 메시지 키가 `wiki:title`이므로 스레드를 늘려도 같은 문서의 편집은 한 파티션에서 순서대로 처리됩니다.
+`WikimediaEditKafkaListener`는 `concurrency`를 지정하지 않아 컨테이너 기본값 1을 씁니다. 그룹 `wikibard-group`의 컨슈머 스레드 하나가 `wiki-recentchange` 파티션 3개를 모두 읽습니다(2026-11-23 테스트 로그에서 한 컨슈머가 `wiki-recentchange-0`, `-1`, `-2`를 함께 할당받은 것을 확인). 그래서 편집은 한 스레드에서 차례로 처리되고, 속보 하나의 이력·아웃박스 쓰기가 늦어지면(DB 장애 중 최대 1초) 그동안 모든 편집 처리가 기다립니다. 메시지 키가 `wiki:title`이므로 스레드를 늘려도 같은 문서의 편집은 한 파티션에서 순서대로 처리됩니다.
 
 수집 어댑터(`WikimediaSseIngestAdapter`)는 코어를 거치지 않고 Kafka `wiki-recentchange`에 직접 발행합니다. 이 토픽이 코어 입력 큐이고, 판정은 컨슈머가 `DetectEditBurstUseCase`로 시작하므로, 수집기는 입력 큐의 생산자로 보고 포트를 두지 않았습니다. 수집 단계의 지표와 재연결 정책이 모두 이 어댑터 안에 있어 코어에 올릴 업무 규칙이 없습니다.
 
-원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. `server_name`이 `*.wikipedia.org`가 아니면 수집 단계에서 버리고 Kafka에 넣지 않습니다. `test.wikipedia.org`와 `test2.wikipedia.org`도 버립니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5, `transientErrors(true)`)로 재연결합니다. 백오프는 연속 실패 횟수 기준이라, 이벤트를 받은 뒤의 끊김은 다시 1초부터입니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서). 첫 연결은 `[SSE] 연결됨`, 그 뒤는 `[SSE] 재연결됨 reconnect={k}`(k는 재연결 횟수, 1부터)를 남기고, `Last-Event-ID`로 이어 받습니다. `pelton.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
+원천 SSE는 본문을 문자열로 받아 한 건씩 파싱하고, 파싱에 실패한 한 건은 로그를 남기고 건너뜁니다. `server_name`이 `*.wikipedia.org`가 아니면 수집 단계에서 버리고 Kafka에 넣지 않습니다. `test.wikipedia.org`와 `test2.wikipedia.org`도 버립니다. 연결이 끊기면 `Retry.backoff`(1초부터 최대 1분, 지터 0.5, `transientErrors(true)`)로 재연결합니다. 백오프는 연속 실패 횟수 기준이라, 이벤트를 받은 뒤의 끊김은 다시 1초부터입니다. Wikimedia는 서버에서 약 15분마다 연결을 끊습니다(출처: wikitech EventStreams 문서). 첫 연결은 `[SSE] 연결됨`, 그 뒤는 `[SSE] 재연결됨 reconnect={k}`(k는 재연결 횟수, 1부터)를 남기고, `Last-Event-ID`로 이어 받습니다. `wikibard.ingest.wikimedia.enabled=false`이면 수집 어댑터를 띄우지 않습니다.
 
 ---
 
@@ -116,7 +116,7 @@ flowchart TD
 
 ### 3.2 토픽과 컨슈머
 
-`wiki-burst-summary`는 파티션 1, 복제 1입니다. `BurstSummaryKafkaListener`의 리스너 그룹은 `pelton-burst-summary-group`이고 `concurrency = 1`입니다. 같은 컨슈머 그룹에서 이 파티션을 읽는 스레드가 하나이므로, 그 그룹 안에서는 LLM 호출이 한 건씩 이어집니다. 자바 락으로 동시 호출을 막지는 않습니다.
+`wiki-burst-summary`는 파티션 1, 복제 1입니다. `BurstSummaryKafkaListener`의 리스너 그룹은 `wikibard-burst-summary-group`이고 `concurrency = 1`입니다. 같은 컨슈머 그룹에서 이 파티션을 읽는 스레드가 하나이므로, 그 그룹 안에서는 LLM 호출이 한 건씩 이어집니다. 자바 락으로 동시 호출을 막지는 않습니다.
 
 Kafka 자체는 at-least-once로 전달하므로, 리밸런스나 재시작으로 같은 작업이 다시 처리될 수 있습니다. 재시도를 소진한 메시지는 `.DLT`로 넘어가고, 그 오프셋은 커밋되어 같은 메시지는 다시 처리하지 않습니다.
 
@@ -161,22 +161,22 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 
 - `BurstSummaryKafkaListener.consume`은 큐 대기를 기록하고, 유스케이스가 돌려준 결과로 빈 요약이면 `stats_empty`, 성공이면 `ai`와 소요를 기록합니다. `SummaryUnavailableException`이면 outcome을 남기지 않습니다. `giveUp`은 작업을 읽었을 때만 `stats_exhausted`를 기록한 뒤 `fallBackToStats`를 부릅니다.
 - `KafkaBurstTaskPublishAdapter`는 발행이 실패하면 로그를 남기고 실패한 future를 돌려줍니다. 다시 시도할지는 릴레이가 정합니다.
-- `BurstTaskOutboxJpaAdapter`는 저장이 실패하면 `pelton.history.write.failures`(`record_detected` 또는 `outbox_save`)와 `stats_publish_failed`를 올리고 false를 돌려줍니다. 카드와 이력의 폴백은 코어가 합니다.
-- `BurstTaskRelayScheduler`는 릴레이 결과로 `pelton.outbox.relayed`를 올리고, 발행 실패나 아웃박스 예외면 `pelton.outbox.relay.failures`를 올립니다.
-- `BurstHistoryJpaAdapter`는 쓰기 실패를 삼키면서 `pelton.history.write.failures`를 `operation` 태그로 올립니다.
-- `KafkaErrorHandlingConfig`의 재시도 리스너는 `pelton.kafka.delivery.failures`를, recoverer는 `deadLetter.accept`가 예외 없이 끝난 뒤에 `pelton.kafka.dlt`를 올린 다음 `giveUp`을 부릅니다. 위 두 토픽이 아니면 태그를 만들지 않습니다.
-- `WikimediaSseIngestAdapter.dispatch`는 `send`를 호출하면 `published`, 위키백과가 아니면 `filtered`, 파싱 예외면 `parse_failed`입니다. 발행 콜백이 실패하면 `pelton.ingest.publish.failures`를 따로 올립니다. 연결의 첫 이벤트에서 `pelton.ingest.sse.connections`를 올립니다. 빈 본문은 세지 않습니다.
+- `BurstTaskOutboxJpaAdapter`는 저장이 실패하면 `wikibard.history.write.failures`(`record_detected` 또는 `outbox_save`)와 `stats_publish_failed`를 올리고 false를 돌려줍니다. 카드와 이력의 폴백은 코어가 합니다.
+- `BurstTaskRelayScheduler`는 릴레이 결과로 `wikibard.outbox.relayed`를 올리고, 발행 실패나 아웃박스 예외면 `wikibard.outbox.relay.failures`를 올립니다.
+- `BurstHistoryJpaAdapter`는 쓰기 실패를 삼키면서 `wikibard.history.write.failures`를 `operation` 태그로 올립니다.
+- `KafkaErrorHandlingConfig`의 재시도 리스너는 `wikibard.kafka.delivery.failures`를, recoverer는 `deadLetter.accept`가 예외 없이 끝난 뒤에 `wikibard.kafka.dlt`를 올린 다음 `giveUp`을 부릅니다. 위 두 토픽이 아니면 태그를 만들지 않습니다.
+- `WikimediaSseIngestAdapter.dispatch`는 `send`를 호출하면 `published`, 위키백과가 아니면 `filtered`, 파싱 예외면 `parse_failed`입니다. 발행 콜백이 실패하면 `wikibard.ingest.publish.failures`를 따로 올립니다. 연결의 첫 이벤트에서 `wikibard.ingest.sse.connections`를 올립니다. 빈 본문은 세지 않습니다.
 - `WikimediaEditKafkaListener.consume`은 본문이 아니면 `skipped`, `detect`가 예외 없이 끝나면 `article`입니다.
 
-한 요약 작업은 `pelton.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 수동 재시도로 다시 넣은 작업은 새 작업으로 셉니다.
+한 요약 작업은 `wikibard.summary.outcome` 중 하나로 끝납니다. 형식이 깨진 페이로드는 outcome 없이 DLT 카운터만 오릅니다. 수동 재시도로 다시 넣은 작업은 새 작업으로 셉니다.
 
 ### 3.8 아웃박스와 릴레이
 
 감지한 속보의 이력 행과 요약 작업 행(`burst_task_outbox`)은 한 트랜잭션으로 저장합니다. 앱이 감지와 Kafka 발행 사이에 죽어도 둘 중 하나만 남지 않습니다. 수동 재시도(`POST /api/stream/burst/retry`)는 이력은 건드리지 않고 작업 행만 저장합니다.
 
-`BurstTaskRelayScheduler`가 `pelton.outbox.relay-delay-ms`(기본 1000) 간격으로 `RelayBurstTasksUseCase.relayPending`을 부릅니다. 간격은 한 회차가 끝난 뒤부터 재므로 회차가 겹치지 않습니다. 코어의 `BurstTaskRelayService`는 아웃박스에서 최대 50건을 저장 순서(`id`)대로 읽어 `BurstTaskPublishPort`로 발행하고, 브로커 응답(최대 10초)을 받으면 그 행을 지웁니다.
+`BurstTaskRelayScheduler`가 `wikibard.outbox.relay-delay-ms`(기본 1000) 간격으로 `RelayBurstTasksUseCase.relayPending`을 부릅니다. 간격은 한 회차가 끝난 뒤부터 재므로 회차가 겹치지 않습니다. 코어의 `BurstTaskRelayService`는 아웃박스에서 최대 50건을 저장 순서(`id`)대로 읽어 `BurstTaskPublishPort`로 발행하고, 브로커 응답(최대 10초)을 받으면 그 행을 지웁니다.
 
-- **실패**: 한 작업의 발행이 실패하면 그 회차를 멈추고 남은 작업은 다음 회차로 미룹니다. 브로커가 죽었을 때 작업마다 10초를 기다리지 않으려는 선택입니다. 아웃박스를 읽거나 지우지 못하면 스케줄러가 로그와 `pelton.outbox.relay.failures`만 남기고 다음 회차에 다시 시도합니다.
+- **실패**: 한 작업의 발행이 실패하면 그 회차를 멈추고 남은 작업은 다음 회차로 미룹니다. 브로커가 죽었을 때 작업마다 10초를 기다리지 않으려는 선택입니다. 아웃박스를 읽거나 지우지 못하면 스케줄러가 로그와 `wikibard.outbox.relay.failures`만 남기고 다음 회차에 다시 시도합니다.
 - **전달 보장**: 적어도 한 번입니다. 발행 직후 행을 지우기 전에 앱이 죽으면 같은 작업이 두 번 나가고, 요약이 한 번 더 돌며 `summary_attempts`가 하나 늘 수 있습니다. 요약 결과는 id 기준 단일 UPDATE로 덮어쓰므로 행이 늘지 않고 마지막 결과로 남습니다.
 - **DB 장애**: 아웃박스 저장이 실패하면 이력과 요약 작업이 모두 남지 않습니다. 코어는 알림을 보낸 뒤 카드를 `FAILED`로 바꾸고 통계 문구로 확정하며, 어댑터는 `stats_publish_failed`를 올립니다. 복구 뒤에 요약을 만들어 주지는 않습니다.
 - **여러 인스턴스**: 행 잠금이 없어 릴레이가 같은 행을 함께 읽을 수 있습니다. 한 인스턴스를 전제로 합니다.
@@ -199,7 +199,7 @@ Spring AI OpenAI 스타터를 쓰고, 베이스 URL과 모델은 설정으로 �
 ## 5. 패키지
 
 ```text
-com.tony.pelton
+com.tony.wikibard
 ├── core                순수 Java (Spring/Kafka/Redis/JPA 의존 없음)
 │   ├── model           ArticleEdit, BurstTask, BurstAlert, BurstLevel,
 │   │                   BurstHistory, SummaryStatus, SummaryOutcome, BurstSummaryReport,
@@ -225,8 +225,8 @@ com.tony.pelton
 │   │   │               BurstTaskOutboxJpaAdapter, BurstTaskOutboxEntity, BurstTaskOutboxJpaRepository
 │   │   ├── sse         SseBurstNotificationAdapter, SseEditBroadcastAdapter
 │   │   └── ai          SpringAiSummaryAdapter
-│   └── shared          SoundscapeSseBroadcaster, PeltonMeters (어댑터끼리 공유)
-└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig, PeltonMetricsConfig,
+│   └── shared          SoundscapeSseBroadcaster, WikibardMeters (어댑터끼리 공유)
+└── config              CoreConfig, KafkaConfig, ClockConfig, KafkaErrorHandlingConfig, WikibardMetricsConfig,
                         SchedulingConfig
 
 src/main/resources

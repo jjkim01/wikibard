@@ -76,7 +76,7 @@ LLM 지연의 경위는 [트러블슈팅](docs/architecture.md#6-트러블슈팅
 ./gradlew test       # Testcontainers로 Kafka, Redis, PostgreSQL을 띄우는 통합 테스트 포함
 ```
 
-전체 136개이고, GitHub Actions가 push와 pull request마다 실행합니다.
+전체 136개이고, GitHub Actions가 main push와 pull request마다 실행합니다. 문서만 바뀐 경우에는 건너뜁니다.
 
 ## 알려진 한계
 

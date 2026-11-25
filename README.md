@@ -16,13 +16,13 @@ Java 21 · Spring Boot 4.1 · Kafka · Redis · PostgreSQL · Spring AI(Groq)
 ## 아키텍처
 
 ```mermaid
-flowchart LR
-  WM["위키백과<br/>실시간 편집 스트림"] --> K1[("Kafka<br/>편집 이벤트 큐")]
+flowchart TD
+  WM["위키백과 실시간 편집 스트림"] --> K1[("Kafka 편집 이벤트 큐")]
   K1 --> CORE["급증 판정<br/>Redis에 최근 5분 편집 기록"]
-  CORE -->|"편집마다 음, 급증 시 카드"| UI["브라우저"]
-  CORE -->|"급증 이력과 요약 요청을<br/>한 트랜잭션으로 저장"| PG[("PostgreSQL")]
-  PG -->|"1초마다 요약 요청 전달"| K2[("Kafka<br/>요약 작업 큐")]
-  K2 --> SUM["요약 워커<br/>위키에서 변경 내용 조회 후 LLM 요약"]
+  CORE -->|"편집 음, 급증 카드"| UI["브라우저"]
+  CORE -->|"이력과 요약 요청 저장"| PG[("PostgreSQL")]
+  PG -->|"1초마다 전달"| K2[("Kafka 요약 작업 큐")]
+  K2 --> SUM["요약 워커<br/>변경 내용 조회 후 LLM 요약"]
   SUM -->|"두 줄 요약"| UI
 ```
 

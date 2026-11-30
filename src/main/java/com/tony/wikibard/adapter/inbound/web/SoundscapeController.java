@@ -27,9 +27,14 @@ public class SoundscapeController {
 		this.burstSummaryUseCase = burstSummaryUseCase;
 	}
 
+	/**
+	 * 실시간 편집 스트림. 동시 연결이 상한에 닿으면 503으로 거절한다.
+	 */
 	@GetMapping(path = "/api/stream/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-	public SseEmitter stream() {
-		return soundscapeSseBroadcaster.subscribe();
+	public ResponseEntity<SseEmitter> stream() {
+		return soundscapeSseBroadcaster.subscribe()
+				.map(ResponseEntity::ok)
+				.orElseGet(() -> ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build());
 	}
 
 	/**

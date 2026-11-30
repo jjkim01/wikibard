@@ -18,6 +18,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 import reactor.util.retry.RetryBackoffSpec;
 import tools.jackson.databind.ObjectMapper;
@@ -37,6 +38,13 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 
 	private static final int MAX_IN_MEMORY_SIZE = 2 * 1024 * 1024;
 
+	/**
+	 * 이 시간 동안 이벤트도 주석 줄도 오지 않으면 연결이 조용히 끊긴 것으로 보고 다시 연결한다.
+	 * recentchange 스트림에는 초당 여러 건의 편집이 오므로 30초 침묵은 정상 상황에서 생기지 않는다.
+	 * (같은 스트림을 중계하는 Listen to Wikipedia의 wikimon도 읽기 제한을 30초로 둔다.)
+	 */
+	static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
+
 	private final KafkaTemplate<String, String> kafkaTemplate;
 
 	private final ObjectMapper objectMapper;
@@ -48,6 +56,8 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 	private final WebClient webClient;
 
 	private final MeterRegistry meterRegistry;
+
+	private final Duration readTimeout;
 
 	private final AtomicReference<String> lastEventId = new AtomicReference<>();
 
@@ -70,6 +80,18 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 			String topic,
 			WebClient webClient,
 			MeterRegistry meterRegistry) {
+		this(kafkaTemplate, objectMapper, streamUrl, topic, webClient, meterRegistry, READ_TIMEOUT);
+	}
+
+	WikimediaSseIngestAdapter(
+			KafkaTemplate<String, String> kafkaTemplate,
+			ObjectMapper objectMapper,
+			String streamUrl,
+			String topic,
+			WebClient webClient,
+			MeterRegistry meterRegistry,
+			Duration readTimeout) {
+		this.readTimeout = readTimeout;
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.streamUrl = streamUrl;
@@ -116,7 +138,11 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 							.accept(MediaType.TEXT_EVENT_STREAM)
 							.retrieve()
 							.bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {
-							});
+							})
+							// 하트비트 주석도 이벤트로 들어오므로, 아무것도 오지 않는 침묵만 시간 초과가 된다
+							.timeout(readTimeout)
+							// 서버가 오류 없이 스트림을 끝내도 재연결 흐름을 타도록 오류로 바꾼다
+							.concatWith(Mono.error(StreamEndedException::new));
 				})
 				.doOnNext(sse -> {
 					if (awaitingFirst.compareAndSet(true, false)) {
@@ -147,6 +173,17 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 				.subscribe(
 						this::dispatch,
 						error -> log.error("Wikimedia SSE 스트림이 종료되었습니다.", error));
+	}
+
+	/**
+	 * 원천 스트림이 오류 없이 끝났음을 알린다. 재연결 흐름(retryWhen)으로 넘기기 위한 신호다.
+	 */
+	static final class StreamEndedException extends RuntimeException {
+
+		StreamEndedException() {
+			super("Wikimedia SSE 스트림이 종료되었습니다.");
+		}
+
 	}
 
 	void dispose() {

@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -260,6 +262,116 @@ class WikimediaSseIngestAdapterTest {
 	private static double count(SimpleMeterRegistry registry, String name, String result) {
 		Counter counter = registry.find(name).tag(WikibardMeters.TAG_RESULT, result).counter();
 		return counter == null ? 0d : counter.count();
+	}
+
+
+	private static final byte[] ONE_EVENT = """
+			id: ["y",0]
+			data: {"wiki":"enwiki","title":"Wikibard","type":"edit","namespace":0,"server_name":"en.wikipedia.org"}
+
+			""".getBytes(StandardCharsets.UTF_8);
+
+	@Test
+	void reconnectsWhenTheStreamGoesSilent() throws Exception {
+		AtomicInteger requests = new AtomicInteger();
+		int connections = runAgainst(exchange -> {
+			requests.incrementAndGet();
+			exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+			exchange.sendResponseHeaders(200, 0);
+			OutputStream output = exchange.getResponseBody();
+			output.write(ONE_EVENT);
+			output.flush();
+			sleepQuietly(Duration.ofSeconds(5));
+			exchange.close();
+		}, Duration.ofMillis(300), 2);
+
+		assertTrue(connections >= 2, "조용히 멈춘 연결을 버리고 다시 연결해야 합니다. requests=" + requests.get());
+	}
+
+	@Test
+	void reconnectsWhenTheServerEndsTheStreamWithoutAnError() throws Exception {
+		AtomicInteger requests = new AtomicInteger();
+		int connections = runAgainst(exchange -> {
+			requests.incrementAndGet();
+			exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+			exchange.sendResponseHeaders(200, 0);
+			try (OutputStream output = exchange.getResponseBody()) {
+				output.write(ONE_EVENT);
+			}
+		}, Duration.ofSeconds(30), 2);
+
+		assertTrue(connections >= 2, "정상 종료 뒤에도 다시 연결해야 합니다. requests=" + requests.get());
+	}
+
+	@Test
+	void keepsTheConnectionWhileHeartbeatCommentsArrive() throws Exception {
+		AtomicInteger requests = new AtomicInteger();
+		int connections = runAgainst(exchange -> {
+			requests.incrementAndGet();
+			exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+			exchange.sendResponseHeaders(200, 0);
+			OutputStream output = exchange.getResponseBody();
+			output.write(ONE_EVENT);
+			output.flush();
+			for (int i = 0; i < 45; i++) {
+				sleepQuietly(Duration.ofMillis(100));
+				output.write(":heartbeat\n\n".getBytes(StandardCharsets.UTF_8));
+				output.flush();
+			}
+			sleepQuietly(Duration.ofSeconds(5));
+			exchange.close();
+		}, Duration.ofMillis(300), Integer.MAX_VALUE);
+
+		assertEquals(1, requests.get(), "하트비트가 오는 동안에는 다시 연결하지 않아야 합니다.");
+		assertEquals(1, connections);
+	}
+
+	/**
+	 * 테스트 서버에 연결해 연결 횟수가 enoughConnections에 닿거나 3.5초가 지날 때까지 돌린 뒤, 연결이 맺어진 횟수를 돌려준다.
+	 */
+	private static int runAgainst(com.sun.net.httpserver.HttpHandler handler, Duration readTimeout,
+			int enoughConnections) throws Exception {
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		ExecutorService executor = Executors.newCachedThreadPool();
+		server.setExecutor(executor);
+		server.createContext("/stream", handler);
+		server.start();
+		@SuppressWarnings("unchecked")
+		KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
+		when(kafkaTemplate.send(anyString(), anyString(), anyString()))
+				.thenReturn(CompletableFuture.completedFuture(null));
+		SimpleMeterRegistry registry = new SimpleMeterRegistry();
+		WikimediaSseIngestAdapter adapter = new WikimediaSseIngestAdapter(
+				kafkaTemplate,
+				JsonMapper.builder().build(),
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/stream",
+				"wiki-recentchange",
+				WebClient.create(),
+				registry,
+				readTimeout);
+		try {
+			adapter.run();
+			long deadline = System.nanoTime() + Duration.ofMillis(3_500).toNanos();
+			while (registry.counter(WikibardMeters.INGEST_SSE_CONNECTIONS).count() < enoughConnections
+					&& System.nanoTime() < deadline) {
+				Thread.sleep(50);
+			}
+			return (int) registry.counter(WikibardMeters.INGEST_SSE_CONNECTIONS).count();
+		}
+		finally {
+			adapter.dispose();
+			server.stop(0);
+			executor.shutdownNow();
+		}
+	}
+
+	private static void sleepQuietly(Duration duration) {
+		try {
+			Thread.sleep(duration);
+		}
+		catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 }

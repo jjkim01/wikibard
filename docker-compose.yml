@@ -1,15 +1,17 @@
+# 로컬 개발용이다. Docker는 포트를 기본으로 모든 네트워크(0.0.0.0)에 열고 호스트 방화벽도 거치지 않으므로,
+# 인증 없는 Redis, Kafka가 같은 네트워크에 노출되지 않게 호스트 포트를 127.0.0.1에만 묶는다.
 services:
   redis:
     image: redis:7-alpine
     container_name: wikibard-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   postgres:
     image: postgres:16-alpine
     container_name: wikibard-postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_DB: wikibard
       POSTGRES_USER: wikibard
@@ -22,7 +24,7 @@ services:
     hostname: wikibard-kafka
     container_name: wikibard-kafka
     ports:
-      - "9092:9092"
+      - "127.0.0.1:9092:9092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller

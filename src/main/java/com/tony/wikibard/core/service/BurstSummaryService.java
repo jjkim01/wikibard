@@ -1,8 +1,12 @@
 package com.tony.wikibard.core.service;
 
+import com.tony.wikibard.core.model.BurstHistory;
+import com.tony.wikibard.core.model.BurstStats;
 import com.tony.wikibard.core.model.BurstSummaryReport;
 import com.tony.wikibard.core.model.BurstTask;
+import com.tony.wikibard.core.model.RetryOutcome;
 import com.tony.wikibard.core.model.SummaryOutcome;
+import com.tony.wikibard.core.model.SummaryStatus;
 import com.tony.wikibard.core.port.in.BurstSummaryUseCase;
 import com.tony.wikibard.core.port.out.ArticleSummaryPort;
 import com.tony.wikibard.core.port.out.ArticleSummaryResult;
@@ -12,12 +16,19 @@ import com.tony.wikibard.core.port.out.BurstTaskOutboxPort;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
 
 public final class BurstSummaryService implements BurstSummaryUseCase {
 
 	static final String STATUS_PROCESSING = "PROCESSING";
 
 	static final String STATUS_FAILED = "FAILED";
+
+	/**
+	 * 요약 처리를 시작한 횟수(Kafka 재전달과 수동 재시도 포함)가 이만큼 되면 더 재시도하지 않는다.
+	 */
+	static final int SUMMARY_ATTEMPT_LIMIT = 5;
 
 	private final ArticleSummaryPort articleSummaryPort;
 
@@ -48,6 +59,24 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 			notificationPort.updateStatus(task.wiki(), task.title(), STATUS_FAILED);
 			fallBackToStats(task, SummaryOutcome.STATS_PUBLISH_FAILED);
 		}
+	}
+
+	@Override
+	public RetryOutcome retry(UUID burstId) {
+		Optional<BurstHistory> found = burstHistoryPort.findById(burstId);
+		if (found.isEmpty()) {
+			return RetryOutcome.NOT_FOUND;
+		}
+		BurstHistory history = found.get();
+		if (history.summaryStatus() != SummaryStatus.FALLBACK || history.summaryAttempts() >= SUMMARY_ATTEMPT_LIMIT) {
+			return RetryOutcome.NOT_RETRYABLE;
+		}
+		if (!burstHistoryPort.claimRetry(burstId, SUMMARY_ATTEMPT_LIMIT)) {
+			return RetryOutcome.NOT_RETRYABLE;
+		}
+		String stats = BurstStats.format(history.editCount(), history.humanEditCount(), history.uniqueEditorCount());
+		enqueue(new BurstTask(history.wiki(), history.title(), history.editCount(), stats, clock.millis(), burstId));
+		return RetryOutcome.QUEUED;
 	}
 
 	@Override

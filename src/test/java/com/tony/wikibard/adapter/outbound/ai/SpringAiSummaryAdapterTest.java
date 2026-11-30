@@ -207,4 +207,21 @@ class SpringAiSummaryAdapterTest {
 		verifyNoInteractions(chatClient);
 	}
 
+
+	@Test
+	void buildsTheWikipediaHostOnlyFromAPlainWikiId() {
+		assertEquals("en.wikipedia.org", SpringAiSummaryAdapter.hostOf("enwiki"));
+		assertEquals("ko.wikipedia.org", SpringAiSummaryAdapter.hostOf("kowiki"));
+		assertEquals("zh_yue.wikipedia.org", SpringAiSummaryAdapter.hostOf("zh_yuewiki"));
+	}
+
+	@Test
+	void refusesWikiIdsThatWouldChangeTheRequestDestination() {
+		for (String wiki : new String[] {
+				"attacker.example/?x=wiki", "attacker.example#wiki", "attacker.example:443/wiki",
+				"en.wiki", "en/wiki", "EnWiki", "en wiki", "wiki", "", null}) {
+			assertNull(SpringAiSummaryAdapter.hostOf(wiki), String.valueOf(wiki));
+		}
+	}
+
 }

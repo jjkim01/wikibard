@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -61,6 +62,25 @@ public class BurstHistoryJpaAdapter implements BurstHistoryPort {
 		return repository.findAllByOrderByDetectedAtDesc(PageRequest.of(0, limit)).stream()
 				.map(BurstHistoryEntity::toDomain)
 				.toList();
+	}
+
+	@Override
+	public Optional<BurstHistory> findById(UUID id) {
+		return repository.findById(id).map(BurstHistoryEntity::toDomain);
+	}
+
+	@Override
+	public boolean claimRetry(UUID id, int attemptLimit) {
+		try {
+			Integer rows = transactionTemplate.execute(status -> repository.claimRetry(
+					id, SummaryStatus.FALLBACK, SummaryStatus.PENDING, attemptLimit));
+			return rows != null && rows == 1;
+		}
+		catch (DataAccessException | TransactionException ex) {
+			WikibardMeters.historyWriteFailure(meterRegistry, WikibardMeters.RECORD_RETRY);
+			log.warn("[HISTORY] 재시도를 접수하지 못했습니다. id={}", id, ex);
+			return false;
+		}
 	}
 
 	private void write(String operation, UUID id, Supplier<Integer> statement) {

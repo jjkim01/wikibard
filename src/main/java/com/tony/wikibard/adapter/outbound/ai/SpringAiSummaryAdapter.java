@@ -38,6 +38,8 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 
 	private static final Logger log = LoggerFactory.getLogger(SpringAiSummaryAdapter.class);
 
+	private static final Pattern WIKI_ID = Pattern.compile("[a-z0-9_]+wiki");
+
 	static final String DEFAULT_USER_AGENT = "Wikibard/1.0 (+https://github.com/jjkim01/wikibard)";
 
 	static final String SYSTEM_PROMPT = "당신은 실시간 글로벌 속보 브리핑 데스크입니다. 주어진 위키백과 문서 제목, 최근 10분간 발생한 N회의 편집 코멘트 흐름, 그리고 첫 수정 대비 최종 누적 본문 변경점(Diff)을 종합 분석하세요. 지금 왜 전 세계 편집자들의 집중 수정이 일어났는지 그 핵심 원인과 전말을 담백한 한국어 2줄(줄바꿈 1회)로 요약하세요. 불필요한 서두나 결론은 생략하고 사실만 전달하세요.";
@@ -254,8 +256,12 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 		return (int) Math.min(positive, 50L);
 	}
 
+	/**
+	 * 위키 식별자(예: enwiki)를 위키백과 호스트로 바꾼다. 영문 소문자, 숫자, 밑줄로만 된 "○○wiki" 형식이 아니면
+	 * null을 돌려준다. 이 값으로 요청 주소를 만들므로, "/"나 "." 같은 글자로 목적지를 바꾸지 못하게 막는다.
+	 */
 	static String hostOf(String wiki) {
-		if (wiki == null || !wiki.endsWith("wiki") || wiki.length() <= 4) {
+		if (wiki == null || !WIKI_ID.matcher(wiki).matches()) {
 			return null;
 		}
 		return wiki.substring(0, wiki.length() - 4) + ".wikipedia.org";

@@ -5,6 +5,7 @@ import com.tony.wikibard.core.model.SummaryOutcome;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -29,5 +30,17 @@ public interface BurstHistoryPort {
 	 * 감지 시각이 늦은 순으로 최대 limit건을 돌려준다.
 	 */
 	List<BurstHistory> findRecent(int limit);
+
+	/**
+	 * 식별자로 이력 한 건을 찾는다.
+	 */
+	Optional<BurstHistory> findById(UUID id);
+
+	/**
+	 * 요약이 실패한 상태(FALLBACK)이고 시도 횟수가 attemptLimit 미만일 때만 대기 상태(PENDING)로 되돌린다.
+	 * 조건 확인과 변경을 한 번에 해서, 동시에 들어온 재시도 가운데 하나만 true를 받는다.
+	 * 저장소에 쓰지 못하면 false를 돌려준다.
+	 */
+	boolean claimRetry(UUID id, int attemptLimit);
 
 }

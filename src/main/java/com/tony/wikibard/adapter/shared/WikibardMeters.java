@@ -69,13 +69,15 @@ public final class WikibardMeters {
 
 	public static final String OUTBOX_SAVE = "outbox_save";
 
+	public static final String RECORD_RETRY = "record_retry";
+
 	private static final List<String> OUTCOMES = List.of(AI, STATS_EMPTY, STATS_EXHAUSTED, STATS_PUBLISH_FAILED);
 
 	private static final List<String> INGEST_RESULTS = List.of(PUBLISHED, FILTERED, PARSE_FAILED);
 
 	private static final List<String> CONSUME_RESULTS = List.of(ARTICLE, SKIPPED);
 
-	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY, OUTBOX_SAVE);
+	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY, OUTBOX_SAVE, RECORD_RETRY);
 
 	private WikibardMeters() {
 	}

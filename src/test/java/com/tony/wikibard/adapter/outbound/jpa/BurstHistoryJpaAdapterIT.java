@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -139,6 +141,39 @@ class BurstHistoryJpaAdapterIT {
 		assertEquals(0, adapter.findRecent(10).size());
 		assertEquals(0d, failures(WikibardMeters.RECORD_PROCESSING));
 		assertEquals(0d, failures(WikibardMeters.RECORD_SUMMARY));
+	}
+
+	@Test
+	void claimsARetryOnlyOnceForAFailedSummary() {
+		UUID id = UUID.randomUUID();
+		seed(detected(id, "Wikibard", T0));
+		adapter.recordProcessing(id);
+		adapter.recordSummary(id, SummaryOutcome.STATS_EMPTY, null, 0L, T0.plusSeconds(1));
+
+		assertTrue(adapter.claimRetry(id, 5));
+		assertFalse(adapter.claimRetry(id, 5));
+
+		BurstHistory stored = adapter.findById(id).orElseThrow();
+		assertEquals(SummaryStatus.PENDING, stored.summaryStatus());
+		assertEquals(1, stored.summaryAttempts());
+	}
+
+	@Test
+	void doesNotClaimARetryForACompletedSummaryOrWhenAttemptsAreUsedUp() {
+		UUID completed = UUID.randomUUID();
+		seed(detected(completed, "Done", T0));
+		adapter.recordSummary(completed, SummaryOutcome.AI, "요약", 10L, T0.plusSeconds(1));
+		UUID exhausted = UUID.randomUUID();
+		seed(detected(exhausted, "Exhausted", T0));
+		for (int i = 0; i < 5; i++) {
+			adapter.recordProcessing(exhausted);
+		}
+		adapter.recordSummary(exhausted, SummaryOutcome.STATS_EMPTY, null, 0L, T0.plusSeconds(1));
+
+		assertFalse(adapter.claimRetry(completed, 5));
+		assertFalse(adapter.claimRetry(exhausted, 5));
+		assertFalse(adapter.claimRetry(UUID.randomUUID(), 5));
+		assertTrue(adapter.findById(UUID.randomUUID()).isEmpty());
 	}
 
 	private void seed(BurstHistory history) {

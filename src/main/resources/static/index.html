@@ -914,7 +914,7 @@
 		}
 
 		function ensureRetry(card) {
-			if (card.querySelector(".retry")) {
+			if (card.querySelector(".retry") || !card.dataset.burstId) {
 				return;
 			}
 			const button = document.createElement("button");
@@ -930,17 +930,17 @@
 			badge.textContent = "(AI 대기 중)";
 			removeRetry(card);
 			card.dataset.state = "QUEUED";
-			const heading = card.querySelector("h3");
 			fetch("/api/stream/burst/retry", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					wiki: card.dataset.wiki || "",
-					title: card.dataset.title || (heading ? heading.textContent : ""),
-					editCount: Number(card.dataset.editCount || 0),
-					stats: card.dataset.stats || "",
-					burstId: card.dataset.burstId || null
-				})
+				body: JSON.stringify({ burstId: card.dataset.burstId })
+			}).then((response) => {
+				if (response.ok) {
+					return;
+				}
+				// 404: 이력이 없음, 409: 실패 상태가 아니거나 시도 횟수를 다 씀. 다시 눌러도 같으므로 버튼을 두지 않는다
+				card.dataset.state = "DONE";
+				badge.textContent = response.status === 409 ? "(더 재시도할 수 없음)" : "(재시도 불가)";
 			}).catch(() => {
 				badge.textContent = "(발행 실패)";
 				card.dataset.state = "FAILED";

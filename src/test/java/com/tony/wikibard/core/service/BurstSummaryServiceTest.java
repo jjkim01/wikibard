@@ -3,6 +3,9 @@ package com.tony.wikibard.core.service;
 import com.tony.wikibard.core.model.BurstAlert;
 import com.tony.wikibard.core.model.BurstSummaryReport;
 import com.tony.wikibard.core.model.BurstTask;
+import com.tony.wikibard.core.model.SummaryStatus;
+import com.tony.wikibard.core.model.RetryOutcome;
+import com.tony.wikibard.core.model.BurstHistory;
 import com.tony.wikibard.core.model.SummaryOutcome;
 import com.tony.wikibard.core.port.out.ArticleSummaryResult;
 import com.tony.wikibard.core.port.out.BurstNotificationPort;
@@ -153,6 +156,76 @@ class BurstSummaryServiceTest {
 				outbox,
 				history,
 				clock);
+	}
+
+
+	@Test
+	void retryRebuildsTheTaskFromTheStoredHistory() {
+		history.store(failedHistory(1));
+		BurstSummaryService service = service();
+
+		assertEquals(RetryOutcome.QUEUED, service.retry(ID));
+
+		assertEquals(1, outbox.tasks().size());
+		BurstTask task = outbox.tasks().get(0);
+		assertEquals("kowiki", task.wiki());
+		assertEquals("서울", task.title());
+		assertEquals(4L, task.editCount());
+		assertEquals("최근 10분 4회 · 사람 3 · 고유 편집자 2", task.stats());
+		assertEquals(clock.millis(), task.triggeredAt());
+		assertEquals(ID, task.burstId());
+		assertEquals(SummaryStatus.PENDING, history.stored(ID).orElseThrow().summaryStatus());
+	}
+
+	@Test
+	void retryRefusesAnUnknownBurst() {
+		assertEquals(RetryOutcome.NOT_FOUND, service().retry(ID));
+		assertTrue(outbox.tasks().isEmpty());
+	}
+
+	@Test
+	void retryRefusesABurstWhoseSummaryDidNotFail() {
+		BurstHistory failed = failedHistory(1);
+		history.store(new BurstHistory(ID, failed.wiki(), failed.title(), 4L, 3L, 2L, SummaryStatus.COMPLETED,
+				SummaryOutcome.AI, "요약", 900L, 1, failed.detectedAt(), failed.detectedAt()));
+
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service().retry(ID));
+		assertTrue(outbox.tasks().isEmpty());
+	}
+
+	@Test
+	void retryStopsWhenTheAttemptsAreUsedUp() {
+		history.store(failedHistory(BurstSummaryService.SUMMARY_ATTEMPT_LIMIT));
+
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service().retry(ID));
+		assertTrue(outbox.tasks().isEmpty());
+	}
+
+	@Test
+	void acceptsOnlyTheFirstOfRepeatedRetries() {
+		history.store(failedHistory(1));
+		BurstSummaryService service = service();
+
+		assertEquals(RetryOutcome.QUEUED, service.retry(ID));
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service.retry(ID));
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service.retry(ID));
+
+		assertEquals(1, outbox.tasks().size());
+	}
+
+	private BurstSummaryService service() {
+		return new BurstSummaryService(
+				(wiki, title, editCount) -> new ArticleSummaryResult("", 0L),
+				notifications,
+				outbox,
+				history,
+				clock);
+	}
+
+	private static BurstHistory failedHistory(int attempts) {
+		Instant at = Instant.parse("2026-11-14T00:00:00Z");
+		return new BurstHistory(ID, "kowiki", "서울", 4L, 3L, 2L, SummaryStatus.FALLBACK,
+				SummaryOutcome.STATS_EMPTY, null, 0L, attempts, at, at);
 	}
 
 }

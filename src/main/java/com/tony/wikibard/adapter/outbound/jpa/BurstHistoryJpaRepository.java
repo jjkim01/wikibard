@@ -27,6 +27,18 @@ interface BurstHistoryJpaRepository extends JpaRepository<BurstHistoryEntity, UU
 	@Modifying
 	@Query("""
 			update BurstHistoryEntity e
+			   set e.summaryStatus = :to
+			 where e.id = :id and e.summaryStatus = :from and e.summaryAttempts < :attemptLimit
+			""")
+	int claimRetry(
+			@Param("id") UUID id,
+			@Param("from") SummaryStatus from,
+			@Param("to") SummaryStatus to,
+			@Param("attemptLimit") int attemptLimit);
+
+	@Modifying
+	@Query("""
+			update BurstHistoryEntity e
 			   set e.summaryStatus = :status, e.summaryOutcome = :outcome, e.summary = :summary,
 			       e.summaryElapsedMs = :elapsedMs, e.summarizedAt = :summarizedAt
 			 where e.id = :id

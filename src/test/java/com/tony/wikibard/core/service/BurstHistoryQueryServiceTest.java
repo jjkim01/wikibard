@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,6 +30,16 @@ class BurstHistoryQueryServiceTest {
 		public List<BurstHistory> findRecent(int limit) {
 			requestedLimits.add(limit);
 			return List.of();
+		}
+
+		@Override
+		public Optional<BurstHistory> findById(UUID id) {
+			return Optional.empty();
+		}
+
+		@Override
+		public boolean claimRetry(UUID id, int attemptLimit) {
+			return false;
 		}
 	});
 

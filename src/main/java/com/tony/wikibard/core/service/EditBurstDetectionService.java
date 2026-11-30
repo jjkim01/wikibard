@@ -3,6 +3,7 @@ package com.tony.wikibard.core.service;
 import com.tony.wikibard.core.model.ArticleEdit;
 import com.tony.wikibard.core.model.BurstAlert;
 import com.tony.wikibard.core.model.BurstHistory;
+import com.tony.wikibard.core.model.BurstStats;
 import com.tony.wikibard.core.model.BurstTask;
 import com.tony.wikibard.core.port.in.DetectEditBurstUseCase;
 import com.tony.wikibard.core.port.out.BurstNotificationPort;
@@ -94,8 +95,7 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 			return;
 		}
 
-		String stats = "최근 10분 %d회 · 사람 %d · 고유 편집자 %d"
-				.formatted(count, userCount, uniqueUsers);
+		String stats = BurstStats.format(count, userCount, uniqueUsers);
 		String message = "[ℹ️ 위키 속보] 문서=%s, 위키=%s, 최근 10분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s, 링크=%s"
 				.formatted(event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, event.user(), event.url());
 		long triggeredAt = clock.millis();

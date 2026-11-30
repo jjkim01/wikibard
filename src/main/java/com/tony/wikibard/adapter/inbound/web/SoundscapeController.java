@@ -1,8 +1,8 @@
 package com.tony.wikibard.adapter.inbound.web;
 
 import com.tony.wikibard.adapter.shared.SoundscapeSseBroadcaster;
-import com.tony.wikibard.core.model.BurstTask;
 import com.tony.wikibard.core.port.in.BurstSummaryUseCase;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.time.Clock;
 import java.util.UUID;
 
 @RestController
@@ -21,15 +20,11 @@ public class SoundscapeController {
 
 	private final BurstSummaryUseCase burstSummaryUseCase;
 
-	private final Clock clock;
-
 	public SoundscapeController(
 			SoundscapeSseBroadcaster soundscapeSseBroadcaster,
-			BurstSummaryUseCase burstSummaryUseCase,
-			Clock clock) {
+			BurstSummaryUseCase burstSummaryUseCase) {
 		this.soundscapeSseBroadcaster = soundscapeSseBroadcaster;
 		this.burstSummaryUseCase = burstSummaryUseCase;
-		this.clock = clock;
 	}
 
 	@GetMapping(path = "/api/stream/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -37,19 +32,23 @@ public class SoundscapeController {
 		return soundscapeSseBroadcaster.subscribe();
 	}
 
+	/**
+	 * 요약이 실패한 카드의 재시도. 요청에서는 속보 식별자만 받고, 문서 정보는 저장된 이력에서 가져온다.
+	 * 요청 본문에 다른 값(wiki, title 등)이 있어도 쓰지 않는다.
+	 */
 	@PostMapping("/api/stream/burst/retry")
 	public ResponseEntity<Void> retry(@RequestBody BurstRetryRequest request) {
-		burstSummaryUseCase.enqueue(new BurstTask(
-				request.wiki(),
-				request.title(),
-				request.editCount(),
-				request.stats(),
-				clock.millis(),
-				request.burstId()));
-		return ResponseEntity.ok().build();
+		if (request == null || request.burstId() == null) {
+			return ResponseEntity.badRequest().build();
+		}
+		return switch (burstSummaryUseCase.retry(request.burstId())) {
+			case QUEUED -> ResponseEntity.accepted().build();
+			case NOT_FOUND -> ResponseEntity.notFound().build();
+			case NOT_RETRYABLE -> ResponseEntity.status(HttpStatus.CONFLICT).build();
+		};
 	}
 
-	public record BurstRetryRequest(String wiki, String title, long editCount, String stats, UUID burstId) {
+	public record BurstRetryRequest(UUID burstId) {
 	}
 
 }

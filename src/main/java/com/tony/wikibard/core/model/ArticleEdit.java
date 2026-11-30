@@ -15,6 +15,7 @@ import java.time.Instant;
  * @param namespace 위키 네임스페이스. 0이면 본문
  * @param type      변경 종류 (edit, new 등)
  * @param url       문서 주소
+ * @param changeSize 편집으로 늘어난 바이트 수. 줄었으면 음수, 원천에 길이 정보가 없으면 null
  */
 public record ArticleEdit(
 		String eventId,
@@ -26,6 +27,7 @@ public record ArticleEdit(
 		String comment,
 		Integer namespace,
 		String type,
-		String url
+		String url,
+		Long changeSize
 ) {
 }

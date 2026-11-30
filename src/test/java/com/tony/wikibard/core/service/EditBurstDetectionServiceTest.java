@@ -374,7 +374,8 @@ class EditBurstDetectionServiceTest {
 				"요약",
 				0,
 				"edit",
-				url);
+				url,
+				null);
 	}
 
 	private static final class RecordingBurstNotificationPort implements BurstNotificationPort {

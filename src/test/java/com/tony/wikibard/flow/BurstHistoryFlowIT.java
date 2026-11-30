@@ -72,7 +72,8 @@ class BurstHistoryFlowIT {
 	private static ArticleEdit edit(String title, String user, String eventId) {
 		return new ArticleEdit(
 				eventId, "enwiki", title, user, false, Instant.now(), "요약", 0, "edit",
-				"https://en.wikipedia.org/wiki/" + title);
+				"https://en.wikipedia.org/wiki/" + title,
+				null);
 	}
 
 }

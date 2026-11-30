@@ -42,7 +42,8 @@ class WikimediaEditKafkaListenerTest {
 				"요약",
 				1,
 				"edit",
-				"https://example.org/wiki/Talk:Wikibard");
+				"https://example.org/wiki/Talk:Wikibard",
+				null);
 
 		consumer.consume(json.writeValueAsString(talk));
 
@@ -64,7 +65,8 @@ class WikimediaEditKafkaListenerTest {
 				"요약",
 				0,
 				"edit",
-				"https://en.wikipedia.org/wiki/Wikibard");
+				"https://en.wikipedia.org/wiki/Wikibard",
+				null);
 
 		consumer.consume(json.writeValueAsString(article));
 

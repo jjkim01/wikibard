@@ -16,7 +16,7 @@ public class SseEditBroadcastAdapter implements EditBroadcastPort {
 
 	@Override
 	public void broadcast(ArticleEdit event) {
-		soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user(), event.bot());
+		soundscapeSseBroadcaster.broadcastEdit(event.wiki(), event.title(), event.user(), event.bot(), event.changeSize());
 	}
 
 }

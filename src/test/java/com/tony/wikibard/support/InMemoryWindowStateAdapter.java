@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class InMemoryWindowStateAdapter implements WindowStateStorePort {
 
-	static final long RETENTION_MILLIS = 300_000L;
+	static final long RETENTION_MILLIS = 600_000L;
 
 	private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
 

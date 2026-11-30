@@ -25,7 +25,7 @@ class SoundscapeControllerTest {
 				summaryUseCase,
 				clock);
 
-		controller.retry(new SoundscapeController.BurstRetryRequest("enwiki", "Wikibard", 3L, "최근 5분 3회", burstId));
+		controller.retry(new SoundscapeController.BurstRetryRequest("enwiki", "Wikibard", 3L, "최근 10분 3회", burstId));
 
 		assertEquals(1, published.size());
 		assertEquals(clock.millis(), published.get(0).triggeredAt());

@@ -833,24 +833,24 @@
 				return data.summary.trim();
 			}
 			const message = data.message || "";
-			const count = message.match(/최근 5분 편집=(\d+)회/);
+			const count = message.match(/최근 10분 편집=(\d+)회/);
 			const people = message.match(/사람 (\d+)회/);
 			const editors = message.match(/고유 편집자 (\d+)명/);
 			if (!count) {
 				return message;
 			}
-			return "최근 5분 " + count[1] + "회 · 사람 " + (people ? people[1] : "0")
+			return "최근 10분 " + count[1] + "회 · 사람 " + (people ? people[1] : "0")
 				+ " · 고유 편집자 " + (editors ? editors[1] : "0");
 		}
 
 		function editCountOf(data) {
 			const message = data.message || "";
-			const count = message.match(/최근 5분 편집=(\d+)회/);
+			const count = message.match(/최근 10분 편집=(\d+)회/);
 			if (count) {
 				return Number(count[1]);
 			}
 			const stats = typeof data.summary === "string" ? data.summary : "";
-			const fromStats = stats.match(/최근 5분 (\d+)회/);
+			const fromStats = stats.match(/최근 10분 (\d+)회/);
 			return fromStats ? Number(fromStats[1]) : 0;
 		}
 

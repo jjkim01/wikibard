@@ -124,7 +124,7 @@ class EditBurstDetectionServiceTest {
 	}
 
 	@Test
-	void sendsOneAlertWhenTenEditsArriveWithinFiveMinutes() {
+	void sendsOneAlertWhenTenEditsArriveWithinTheWindow() {
 		for (int i = 0; i < 10; i++) {
 			service.detect(edit("enwiki", "Wikibard", i < 5 ? "editor-a" : "editor-b", false, "edit-" + i));
 		}
@@ -170,10 +170,10 @@ class EditBurstDetectionServiceTest {
 	}
 
 	@Test
-	void stillCountsAnEditExactlyFiveMinutesOld() {
+	void stillCountsAnEditExactlyTenMinutesOld() {
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "exact-1"));
 		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "exact-2"));
-		clock.advance(Duration.ofMinutes(5));
+		clock.advance(Duration.ofMinutes(10));
 
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "exact-3"));
 
@@ -181,10 +181,10 @@ class EditBurstDetectionServiceTest {
 	}
 
 	@Test
-	void dropsEditsOlderThanFiveMinutes() {
+	void dropsEditsOlderThanTenMinutes() {
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "stale-1"));
 		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "stale-2"));
-		clock.advance(Duration.ofMillis(300_001));
+		clock.advance(Duration.ofMillis(600_001));
 
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "stale-3"));
 
@@ -198,7 +198,7 @@ class EditBurstDetectionServiceTest {
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "cool-3"));
 		assertEquals(1, notifications.messages.size());
 
-		clock.advance(Duration.ofMinutes(4).plusSeconds(59));
+		clock.advance(Duration.ofMinutes(9).plusSeconds(59));
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "cool-4"));
 		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "cool-5"));
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "cool-6"));
@@ -210,6 +210,19 @@ class EditBurstDetectionServiceTest {
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "cool-9"));
 
 		assertEquals(2, notifications.messages.size());
+	}
+
+	@Test
+	void doesNotRealertFromEditsThatAreStillInTheWindow() {
+		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "same-1"));
+		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "same-2"));
+		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "same-3"));
+		assertEquals(1, notifications.messages.size());
+
+		clock.advance(Duration.ofMinutes(6));
+		service.detect(edit("enwiki", "Wikibard", "editor-c", false, "same-4"));
+
+		assertEquals(1, notifications.messages.size());
 	}
 
 	@Test
@@ -234,7 +247,7 @@ class EditBurstDetectionServiceTest {
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
 		assertTrue(message.startsWith("[ℹ️ 위키 속보]"));
-		assertTrue(message.contains("최근 5분 편집=5회 (사람 3회, 봇 2회, 고유 편집자 2명)"));
+		assertTrue(message.contains("최근 10분 편집=5회 (사람 3회, 봇 2회, 고유 편집자 2명)"));
 		assertTrue(message.contains("마지막 편집자=축구팬"));
 		assertTrue(message.contains("링크=" + url));
 	}
@@ -274,8 +287,8 @@ class EditBurstDetectionServiceTest {
 		assertEquals("enwiki", tasks.get(0).wiki());
 		assertEquals("Wikibard", tasks.get(0).title());
 		assertEquals(3L, tasks.get(0).editCount());
-		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2", tasks.get(0).stats());
-		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2", summaries.get(0));
+		assertEquals("최근 10분 3회 · 사람 3 · 고유 편집자 2", tasks.get(0).stats());
+		assertEquals("최근 10분 3회 · 사람 3 · 고유 편집자 2", summaries.get(0));
 		assertTrue(tasks.get(0).triggeredAt() > 0L);
 	}
 
@@ -312,7 +325,7 @@ class EditBurstDetectionServiceTest {
 		summarizing.detect(edit("enwiki", "Wikibard", "editor-b", false, "en-2"));
 		summarizing.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-3"));
 
-		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2", immediate.get(0));
+		assertEquals("최근 10분 3회 · 사람 3 · 고유 편집자 2", immediate.get(0));
 		assertEquals(1, tasks.size());
 		assertTrue(updates.isEmpty());
 	}

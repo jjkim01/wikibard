@@ -16,7 +16,7 @@ import static org.mockito.Mockito.when;
 
 class KafkaBurstTaskPublishAdapterTest {
 
-	private static final String STATS = "최근 5분 3회 · 사람 3 · 고유 편집자 2";
+	private static final String STATS = "최근 10분 3회 · 사람 3 · 고유 편집자 2";
 
 	private static final BurstTask TASK = new BurstTask("enwiki", "Wikibard", 3L, STATS, 1_700_000_000_000L, null);
 

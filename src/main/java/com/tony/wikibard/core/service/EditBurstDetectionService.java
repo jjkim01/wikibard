@@ -18,19 +18,20 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * 같은 문서를 최근 5분 안에 사람 2명 이상이 3번 이상 편집하면 속보로 알린다.
+ * 같은 문서를 최근 10분 안에 사람 2명 이상이 3번 이상 편집하면 속보로 알린다.
  * 봇 편집은 편집 수에도 편집자 수에도 세지 않는다. 사람 한 명의 편집을 봇이 되돌리는 식의 움직임을 걸러 내기 위해서다.
- * 속보는 언어판별 문서(위키와 제목) 단위로 판정한다. 알린 뒤 5분은 같은 문서를 다시 알리지 않는다.
+ * 속보는 언어판별 문서(위키와 제목) 단위로 판정한다. 알린 뒤 10분은 같은 문서를 다시 알리지 않는다.
+ * 쿨다운을 창과 같은 길이로 두어, 창에 남아 있는 같은 편집들로 다시 알리지 않게 한다.
  */
 public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 
-	static final long WINDOW_MILLIS = 300_000L;
+	static final long WINDOW_MILLIS = 600_000L;
 
 	static final long HUMAN_EDIT_THRESHOLD = 3L;
 
 	static final long HUMAN_EDITOR_THRESHOLD = 2L;
 
-	static final long COOLDOWN_MILLIS = 300_000L;
+	static final long COOLDOWN_MILLIS = 600_000L;
 
 	private final WindowStateStorePort windowStateStorePort;
 
@@ -93,9 +94,9 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 			return;
 		}
 
-		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d"
+		String stats = "최근 10분 %d회 · 사람 %d · 고유 편집자 %d"
 				.formatted(count, userCount, uniqueUsers);
-		String message = "[ℹ️ 위키 속보] 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s, 링크=%s"
+		String message = "[ℹ️ 위키 속보] 문서=%s, 위키=%s, 최근 10분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s, 링크=%s"
 				.formatted(event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, event.user(), event.url());
 		long triggeredAt = clock.millis();
 		UUID burstId = UUID.randomUUID();

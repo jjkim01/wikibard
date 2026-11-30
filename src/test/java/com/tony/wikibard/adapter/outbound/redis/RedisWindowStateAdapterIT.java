@@ -65,13 +65,13 @@ class RedisWindowStateAdapterIT {
 	}
 
 	@Test
-	void setsKeyTtlWithinTenMinutes() {
+	void setsKeyTtlLongerThanTheTenMinuteWindow() {
 		String article = key();
-		adapter.observe(observation(article, T0, T0 - 300_000L, "a", "ann", false));
+		adapter.observe(observation(article, T0, T0 - 600_000L, "a", "ann", false));
 
 		Long ttl = redis.getExpire(article);
 		assertNotNull(ttl);
-		assertTrue(ttl > 0L && ttl <= 600L);
+		assertTrue(ttl > 600L && ttl <= 900L, "ttl=" + ttl);
 	}
 
 	@Test

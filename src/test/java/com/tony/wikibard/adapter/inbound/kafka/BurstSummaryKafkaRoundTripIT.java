@@ -63,7 +63,7 @@ class BurstSummaryKafkaRoundTripIT {
 						"enwiki",
 						"Wikibard",
 						3L,
-						"최근 5분 3회 · 사람 3 · 고유 편집자 2",
+						"최근 10분 3회 · 사람 3 · 고유 편집자 2",
 						clock.millis(),
 						burstId));
 

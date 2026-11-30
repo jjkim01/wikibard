@@ -40,7 +40,7 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 
 	static final String DEFAULT_USER_AGENT = "Wikibard/1.0 (+https://github.com/jjkim01/wikibard)";
 
-	static final String SYSTEM_PROMPT = "당신은 실시간 글로벌 속보 브리핑 데스크입니다. 주어진 위키백과 문서 제목, 최근 5분간 발생한 N회의 편집 코멘트 흐름, 그리고 첫 수정 대비 최종 누적 본문 변경점(Diff)을 종합 분석하세요. 지금 왜 전 세계 편집자들의 집중 수정이 일어났는지 그 핵심 원인과 전말을 담백한 한국어 2줄(줄바꿈 1회)로 요약하세요. 불필요한 서두나 결론은 생략하고 사실만 전달하세요.";
+	static final String SYSTEM_PROMPT = "당신은 실시간 글로벌 속보 브리핑 데스크입니다. 주어진 위키백과 문서 제목, 최근 10분간 발생한 N회의 편집 코멘트 흐름, 그리고 첫 수정 대비 최종 누적 본문 변경점(Diff)을 종합 분석하세요. 지금 왜 전 세계 편집자들의 집중 수정이 일어났는지 그 핵심 원인과 전말을 담백한 한국어 2줄(줄바꿈 1회)로 요약하세요. 불필요한 서두나 결론은 생략하고 사실만 전달하세요.";
 
 	private static final Duration CALL_TIMEOUT = Duration.ofSeconds(3);
 
@@ -117,7 +117,7 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 
 	private String userPrompt(String wiki, String title, long editCount, List<String> comments, String diff) {
 		return "문서: " + nullToEmpty(title) + " (" + nullToEmpty(wiki) + ")\n"
-				+ "최근 5분간 급증한 수정 횟수: " + editCount + "회\n"
+				+ "최근 10분간 급증한 수정 횟수: " + editCount + "회\n"
 				+ "편집 코멘트 흐름:\n"
 				+ String.join("\n", comments) + "\n"
 				+ "누적 본문 변경 내용:\n"

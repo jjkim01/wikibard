@@ -16,7 +16,7 @@ class SseBurstNotificationAdapterTest {
 
 	private static final UUID ID = UUID.fromString("7b0e5f7e-5c1c-4a3e-9a47-2c2f0f7a1d11");
 
-	private static final String STATS = "최근 5분 3회 · 사람 3 · 고유 편집자 2";
+	private static final String STATS = "최근 10분 3회 · 사람 3 · 고유 편집자 2";
 
 	private final SoundscapeSseBroadcaster broadcaster = mock(SoundscapeSseBroadcaster.class);
 

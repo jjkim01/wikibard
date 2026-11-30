@@ -99,7 +99,7 @@ class BurstHistoryJpaAdapterIT {
 		UUID id = UUID.randomUUID();
 		seed(detected(id, "Wikibard", T0));
 
-		adapter.recordSummary(id, SummaryOutcome.STATS_EXHAUSTED, "최근 5분 3회", 0L, T0.plusSeconds(5));
+		adapter.recordSummary(id, SummaryOutcome.STATS_EXHAUSTED, "최근 10분 3회", 0L, T0.plusSeconds(5));
 
 		BurstHistory stored = adapter.findRecent(1).get(0);
 		assertEquals(SummaryStatus.FALLBACK, stored.summaryStatus());

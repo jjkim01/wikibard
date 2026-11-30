@@ -71,7 +71,7 @@ class KafkaDeadLetterIT {
 
 	private static final String BURST_SUMMARY_DLT = BURST_SUMMARY_TOPIC + ".DLT";
 
-	private static final String STATS = "최근 5분 3회 · 사람 3 · 고유 편집자 2";
+	private static final String STATS = "최근 10분 3회 · 사람 3 · 고유 편집자 2";
 
 	@MockitoBean
 	private ArticleSummaryPort articleSummaryPort;

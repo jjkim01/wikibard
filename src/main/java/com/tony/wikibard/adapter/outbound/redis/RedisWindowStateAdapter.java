@@ -18,7 +18,7 @@ import java.util.List;
 @Component
 public class RedisWindowStateAdapter implements WindowStateStorePort {
 
-	private static final Duration KEY_TTL = Duration.ofMinutes(10);
+	private static final Duration KEY_TTL = Duration.ofMinutes(15);
 
 	private static final long KEY_TTL_MILLIS = KEY_TTL.toMillis();
 

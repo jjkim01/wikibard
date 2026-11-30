@@ -59,6 +59,19 @@ class SoundscapeControllerTest {
 	}
 
 	@Test
+	void answersTooManyRequestsWhenTheRequesterIsRateLimited() throws Exception {
+		summaryUseCase.answerRetryWith(RetryOutcome.RATE_LIMITED);
+
+		mvc.perform(retry("{\"burstId\":\"" + BURST_ID + "\"}").with(request -> {
+					request.setRemoteAddr("203.0.113.7");
+					return request;
+				}))
+				.andExpect(status().isTooManyRequests());
+
+		assertEquals(List.of("203.0.113.7"), summaryUseCase.requesters());
+	}
+
+	@Test
 	void answersConflictWhenTheBurstCannotBeRetried() throws Exception {
 		summaryUseCase.answerRetryWith(RetryOutcome.NOT_RETRYABLE);
 
@@ -66,7 +79,7 @@ class SoundscapeControllerTest {
 				.andExpect(status().isConflict());
 	}
 
-	private static org.springframework.test.web.servlet.RequestBuilder retry(String body) {
+	private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder retry(String body) {
 		return post("/api/stream/burst/retry").contentType(MediaType.APPLICATION_JSON).content(body);
 	}
 

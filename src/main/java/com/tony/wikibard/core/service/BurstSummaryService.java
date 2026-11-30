@@ -13,6 +13,7 @@ import com.tony.wikibard.core.port.out.ArticleSummaryResult;
 import com.tony.wikibard.core.port.out.BurstHistoryPort;
 import com.tony.wikibard.core.port.out.BurstNotificationPort;
 import com.tony.wikibard.core.port.out.BurstTaskOutboxPort;
+import com.tony.wikibard.core.port.out.RateLimitPort;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -30,6 +31,13 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 	 */
 	static final int SUMMARY_ATTEMPT_LIMIT = 5;
 
+	/**
+	 * 같은 요청자가 RETRY_RATE_WINDOW_MILLIS 안에 보낼 수 있는 재시도 수. 로그인 없는 공개 API라 요청자 단위로 남용을 막는다.
+	 */
+	static final int RETRY_RATE_LIMIT = 10;
+
+	static final long RETRY_RATE_WINDOW_MILLIS = 60_000L;
+
 	private final ArticleSummaryPort articleSummaryPort;
 
 	private final BurstNotificationPort notificationPort;
@@ -38,6 +46,8 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 
 	private final BurstHistoryPort burstHistoryPort;
 
+	private final RateLimitPort rateLimitPort;
+
 	private final Clock clock;
 
 	public BurstSummaryService(
@@ -45,11 +55,13 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 			BurstNotificationPort notificationPort,
 			BurstTaskOutboxPort burstTaskOutboxPort,
 			BurstHistoryPort burstHistoryPort,
+			RateLimitPort rateLimitPort,
 			Clock clock) {
 		this.articleSummaryPort = articleSummaryPort;
 		this.notificationPort = notificationPort;
 		this.burstTaskOutboxPort = burstTaskOutboxPort;
 		this.burstHistoryPort = burstHistoryPort;
+		this.rateLimitPort = rateLimitPort;
 		this.clock = clock;
 	}
 
@@ -62,7 +74,10 @@ public final class BurstSummaryService implements BurstSummaryUseCase {
 	}
 
 	@Override
-	public RetryOutcome retry(UUID burstId) {
+	public RetryOutcome retry(UUID burstId, String requester) {
+		if (!rateLimitPort.tryAcquire("retry:" + requester, RETRY_RATE_LIMIT, RETRY_RATE_WINDOW_MILLIS)) {
+			return RetryOutcome.RATE_LIMITED;
+		}
 		Optional<BurstHistory> found = burstHistoryPort.findById(burstId);
 		if (found.isEmpty()) {
 			return RetryOutcome.NOT_FOUND;

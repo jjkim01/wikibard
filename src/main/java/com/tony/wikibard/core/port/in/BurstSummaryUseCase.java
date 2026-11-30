@@ -20,8 +20,9 @@ public interface BurstSummaryUseCase {
 	/**
 	 * 요약이 실패한 속보를 다시 요약한다. 문서 정보는 요청이 아니라 저장된 이력에서 가져온다.
 	 * 실패한 상태(FALLBACK)이고 시도 횟수가 남았을 때만, 동시에 여러 번 눌러도 한 번만 받는다.
+	 * 같은 요청자(requester, 예: 클라이언트 IP)의 재시도는 정해진 시간 안에 정해진 횟수까지만 받는다.
 	 */
-	RetryOutcome retry(UUID burstId);
+	RetryOutcome retry(UUID burstId, String requester);
 
 	/**
 	 * 큐에서 꺼낸 작업을 요약해 카드를 갱신한다.

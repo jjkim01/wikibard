@@ -938,6 +938,13 @@
 				if (response.ok) {
 					return;
 				}
+				if (response.status === 429) {
+					// 짧은 시간에 너무 많이 눌렀다. 잠시 뒤 다시 누를 수 있게 버튼을 되돌린다
+					card.dataset.state = "FALLBACK";
+					badge.textContent = "(잠시 후 다시 시도)";
+					ensureRetry(card);
+					return;
+				}
 				// 404: 이력이 없음, 409: 실패 상태가 아니거나 시도 횟수를 다 씀. 다시 눌러도 같으므로 버튼을 두지 않는다
 				card.dataset.state = "DONE";
 				badge.textContent = response.status === 409 ? "(더 재시도할 수 없음)" : "(재시도 불가)";

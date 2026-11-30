@@ -10,6 +10,7 @@ import com.tony.wikibard.core.port.out.BurstNotificationPort;
 import com.tony.wikibard.core.port.out.BurstTaskOutboxPort;
 import com.tony.wikibard.core.port.out.BurstTaskPublishPort;
 import com.tony.wikibard.core.port.out.CooldownPort;
+import com.tony.wikibard.core.port.out.RateLimitPort;
 import com.tony.wikibard.core.port.out.EditBroadcastPort;
 import com.tony.wikibard.core.port.out.WindowStateStorePort;
 import com.tony.wikibard.core.service.BurstHistoryQueryService;
@@ -30,9 +31,10 @@ public class CoreConfig {
 			BurstNotificationPort notificationPort,
 			BurstTaskOutboxPort burstTaskOutboxPort,
 			BurstHistoryPort burstHistoryPort,
+			RateLimitPort rateLimitPort,
 			Clock clock) {
 		return new BurstSummaryService(
-				articleSummaryPort, notificationPort, burstTaskOutboxPort, burstHistoryPort, clock);
+				articleSummaryPort, notificationPort, burstTaskOutboxPort, burstHistoryPort, rateLimitPort, clock);
 	}
 
 	@Bean

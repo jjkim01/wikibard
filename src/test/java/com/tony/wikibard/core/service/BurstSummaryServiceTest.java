@@ -12,6 +12,7 @@ import com.tony.wikibard.core.port.out.BurstNotificationPort;
 import com.tony.wikibard.core.port.out.SummaryUnavailableException;
 import com.tony.wikibard.support.MutableClock;
 import com.tony.wikibard.support.InMemoryBurstTaskOutboxAdapter;
+import com.tony.wikibard.support.InMemoryRateLimitAdapter;
 import com.tony.wikibard.support.RecordingBurstHistoryPort;
 import org.junit.jupiter.api.Test;
 
@@ -40,6 +41,8 @@ class BurstSummaryServiceTest {
 
 	private final InMemoryBurstTaskOutboxAdapter outbox = new InMemoryBurstTaskOutboxAdapter();
 
+	private final InMemoryRateLimitAdapter rateLimit = new InMemoryRateLimitAdapter();
+
 	private final MutableClock clock = new MutableClock(Instant.parse("2026-11-14T00:00:00Z"));
 
 	private final BurstNotificationPort notifications = new BurstNotificationPort() {
@@ -65,6 +68,7 @@ class BurstSummaryServiceTest {
 				notifications,
 				outbox,
 				history,
+				rateLimit,
 				clock);
 
 		service.enqueue(TASK);
@@ -82,6 +86,7 @@ class BurstSummaryServiceTest {
 				notifications,
 				outbox,
 				history,
+				rateLimit,
 				clock);
 
 		service.enqueue(TASK);
@@ -121,6 +126,7 @@ class BurstSummaryServiceTest {
 				notifications,
 				outbox,
 				history,
+				rateLimit,
 				clock);
 
 		assertThrows(SummaryUnavailableException.class, () -> service.summarize(TASK));
@@ -155,6 +161,7 @@ class BurstSummaryServiceTest {
 				notifications,
 				outbox,
 				history,
+				rateLimit,
 				clock);
 	}
 
@@ -164,7 +171,7 @@ class BurstSummaryServiceTest {
 		history.store(failedHistory(1));
 		BurstSummaryService service = service();
 
-		assertEquals(RetryOutcome.QUEUED, service.retry(ID));
+		assertEquals(RetryOutcome.QUEUED, service.retry(ID, "203.0.113.7"));
 
 		assertEquals(1, outbox.tasks().size());
 		BurstTask task = outbox.tasks().get(0);
@@ -179,7 +186,7 @@ class BurstSummaryServiceTest {
 
 	@Test
 	void retryRefusesAnUnknownBurst() {
-		assertEquals(RetryOutcome.NOT_FOUND, service().retry(ID));
+		assertEquals(RetryOutcome.NOT_FOUND, service().retry(ID, "203.0.113.7"));
 		assertTrue(outbox.tasks().isEmpty());
 	}
 
@@ -189,7 +196,7 @@ class BurstSummaryServiceTest {
 		history.store(new BurstHistory(ID, failed.wiki(), failed.title(), 4L, 3L, 2L, SummaryStatus.COMPLETED,
 				SummaryOutcome.AI, "요약", 900L, 1, failed.detectedAt(), failed.detectedAt()));
 
-		assertEquals(RetryOutcome.NOT_RETRYABLE, service().retry(ID));
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service().retry(ID, "203.0.113.7"));
 		assertTrue(outbox.tasks().isEmpty());
 	}
 
@@ -197,7 +204,7 @@ class BurstSummaryServiceTest {
 	void retryStopsWhenTheAttemptsAreUsedUp() {
 		history.store(failedHistory(BurstSummaryService.SUMMARY_ATTEMPT_LIMIT));
 
-		assertEquals(RetryOutcome.NOT_RETRYABLE, service().retry(ID));
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service().retry(ID, "203.0.113.7"));
 		assertTrue(outbox.tasks().isEmpty());
 	}
 
@@ -206,9 +213,9 @@ class BurstSummaryServiceTest {
 		history.store(failedHistory(1));
 		BurstSummaryService service = service();
 
-		assertEquals(RetryOutcome.QUEUED, service.retry(ID));
-		assertEquals(RetryOutcome.NOT_RETRYABLE, service.retry(ID));
-		assertEquals(RetryOutcome.NOT_RETRYABLE, service.retry(ID));
+		assertEquals(RetryOutcome.QUEUED, service.retry(ID, "203.0.113.7"));
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service.retry(ID, "203.0.113.7"));
+		assertEquals(RetryOutcome.NOT_RETRYABLE, service.retry(ID, "203.0.113.7"));
 
 		assertEquals(1, outbox.tasks().size());
 	}
@@ -219,6 +226,7 @@ class BurstSummaryServiceTest {
 				notifications,
 				outbox,
 				history,
+				rateLimit,
 				clock);
 	}
 
@@ -226,6 +234,19 @@ class BurstSummaryServiceTest {
 		Instant at = Instant.parse("2026-11-14T00:00:00Z");
 		return new BurstHistory(ID, "kowiki", "서울", 4L, 3L, 2L, SummaryStatus.FALLBACK,
 				SummaryOutcome.STATS_EMPTY, null, 0L, attempts, at, at);
+	}
+
+
+	@Test
+	void refusesRetriesFromOneRequesterBeyondTheLimitWithoutTouchingHistory() {
+		BurstSummaryService service = service();
+		for (int i = 0; i < BurstSummaryService.RETRY_RATE_LIMIT; i++) {
+			assertEquals(RetryOutcome.NOT_FOUND, service.retry(ID, "203.0.113.9"));
+		}
+
+		assertEquals(RetryOutcome.RATE_LIMITED, service.retry(ID, "203.0.113.9"));
+		assertEquals(RetryOutcome.NOT_FOUND, service.retry(ID, "198.51.100.1"));
+		assertTrue(history.calls().isEmpty());
 	}
 
 }

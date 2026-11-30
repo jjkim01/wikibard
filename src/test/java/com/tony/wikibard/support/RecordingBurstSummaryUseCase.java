@@ -16,6 +16,8 @@ public class RecordingBurstSummaryUseCase implements BurstSummaryUseCase {
 
 	private final List<UUID> retried = new ArrayList<>();
 
+	private final List<String> requesters = new ArrayList<>();
+
 	private RetryOutcome retryOutcome = RetryOutcome.QUEUED;
 
 	public List<BurstTask> enqueued() {
@@ -26,13 +28,18 @@ public class RecordingBurstSummaryUseCase implements BurstSummaryUseCase {
 		return retried;
 	}
 
+	public List<String> requesters() {
+		return requesters;
+	}
+
 	public void answerRetryWith(RetryOutcome outcome) {
 		this.retryOutcome = outcome;
 	}
 
 	@Override
-	public RetryOutcome retry(UUID burstId) {
+	public RetryOutcome retry(UUID burstId, String requester) {
 		retried.add(burstId);
+		requesters.add(requester);
 		return retryOutcome;
 	}
 

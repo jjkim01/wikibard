@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalManagementPort;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
@@ -30,6 +31,9 @@ class WikibardApplicationTests {
 	@LocalServerPort
 	private int port;
 
+	@LocalManagementPort
+	private int managementPort;
+
 	@Autowired
 	private MeterRegistry meterRegistry;
 
@@ -50,7 +54,7 @@ class WikibardApplicationTests {
 	@Test
 	void exposesTheSummaryOutcomeMetric() throws Exception {
 		HttpResponse<String> response = HttpClient.newHttpClient().send(
-				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics/wikibard.summary.outcome")).GET().build(),
+				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + managementPort + "/actuator/metrics/wikibard.summary.outcome")).GET().build(),
 				HttpResponse.BodyHandlers.ofString());
 
 		assertEquals(200, response.statusCode());
@@ -60,9 +64,20 @@ class WikibardApplicationTests {
 		assertFalse(meterRegistry.find("spring.kafka.listener").timers().isEmpty());
 
 		HttpResponse<String> consume = HttpClient.newHttpClient().send(
-				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics/wikibard.consume.events")).GET().build(),
+				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + managementPort + "/actuator/metrics/wikibard.consume.events")).GET().build(),
 				HttpResponse.BodyHandlers.ofString());
 		assertEquals(200, consume.statusCode());
+	}
+
+
+	@Test
+	void doesNotServeActuatorOnTheServicePort() throws Exception {
+		HttpResponse<String> response = HttpClient.newHttpClient().send(
+				HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/actuator/metrics")).GET().build(),
+				HttpResponse.BodyHandlers.ofString());
+
+		assertEquals(404, response.statusCode());
+		assertTrue(managementPort != port);
 	}
 
 }

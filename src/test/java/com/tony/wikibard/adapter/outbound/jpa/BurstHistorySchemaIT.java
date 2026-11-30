@@ -56,9 +56,9 @@ class BurstHistorySchemaIT {
 
 	private void insert(String status, String outcome) {
 		jdbc.update("""
-				INSERT INTO burst_history (id, wiki, title, level, edit_count, human_edit_count,
-				    unique_editor_count, active_wiki_count, summary_status, summary_outcome, detected_at)
-				VALUES (?, 'enwiki', 'Wikibard', 'LOCAL', 3, 3, 2, 1, ?, ?, now())
+				INSERT INTO burst_history (id, wiki, title, edit_count, human_edit_count,
+				    unique_editor_count, summary_status, summary_outcome, detected_at)
+				VALUES (?, 'enwiki', 'Wikibard', 3, 3, 2, ?, ?, now())
 				""", UUID.randomUUID(), status, outcome);
 	}
 

@@ -83,7 +83,7 @@ class BurstSummaryKafkaListenerTest {
 		consumer.consume(json.writeValueAsString(task()));
 
 		assertEquals(1, calls.size());
-		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1"), updates);
+		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2"), updates);
 		assertEquals(1d, outcome(WikibardMeters.STATS_EMPTY));
 	}
 
@@ -141,7 +141,7 @@ class BurstSummaryKafkaListenerTest {
 
 		consumer.giveUp(json.writeValueAsString(task()));
 
-		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1"), updates);
+		assertEquals(List.of("최근 5분 3회 · 사람 3 · 고유 편집자 2"), updates);
 		assertEquals(List.of(0L), elapsed);
 		assertEquals(1d, outcome(WikibardMeters.STATS_EXHAUSTED));
 	}
@@ -202,7 +202,7 @@ class BurstSummaryKafkaListenerTest {
 	}
 
 	private static BurstTask task() {
-		return new BurstTask("enwiki", "Wikibard", 3, "최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", 1_700_000_000_000L, null);
+		return new BurstTask("enwiki", "Wikibard", 3, "최근 5분 3회 · 사람 3 · 고유 편집자 2", 1_700_000_000_000L, null);
 	}
 
 	@FunctionalInterface

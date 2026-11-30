@@ -2,7 +2,6 @@ package com.tony.wikibard.adapter.outbound.jpa;
 
 import com.tony.wikibard.adapter.shared.WikibardMeters;
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.BurstTask;
 import com.tony.wikibard.core.model.PendingBurstTask;
 import com.tony.wikibard.support.PostgresContainerConfiguration;
@@ -143,7 +142,7 @@ class BurstTaskOutboxJpaAdapterIT {
 	}
 
 	private static BurstHistory detected(UUID id, String title) {
-		return BurstHistory.detected(id, "enwiki", title, BurstLevel.LOCAL, 3L, 3L, 2L, 1L, T0);
+		return BurstHistory.detected(id, "enwiki", title, 3L, 3L, 2L, T0);
 	}
 
 	private static BurstTask task(String title, UUID burstId) {

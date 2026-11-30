@@ -7,7 +7,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.util.Locale;
 
 @Component
 public class SseBurstNotificationAdapter implements BurstNotificationPort {
@@ -25,7 +24,7 @@ public class SseBurstNotificationAdapter implements BurstNotificationPort {
 		log.info("[BURST] {}", alert.message());
 		String stats = alert.stats() == null || alert.stats().isBlank() ? null : alert.stats().strip();
 		soundscapeSseBroadcaster.broadcastBurst(
-				alert.burstId(), alert.level().name().toLowerCase(Locale.ROOT), alert.title(), alert.wiki(), alert.message(), stats);
+				alert.burstId(), alert.title(), alert.wiki(), alert.message(), stats);
 	}
 
 	@Override

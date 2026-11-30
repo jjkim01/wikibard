@@ -54,8 +54,8 @@ public class SoundscapeSseBroadcaster {
 		send("edit", new EditPayload(wiki, title, user, bot, changeSize));
 	}
 
-	public void broadcastBurst(UUID burstId, String level, String title, String wiki, String message, String summary) {
-		send("burst", new BurstPayload(burstId, level, title, wiki, message, summary));
+	public void broadcastBurst(UUID burstId, String title, String wiki, String message, String summary) {
+		send("burst", new BurstPayload(burstId, title, wiki, message, summary));
 	}
 
 	public void broadcastSummary(String wiki, String title, String summary, long elapsedMs) {
@@ -100,7 +100,7 @@ public class SoundscapeSseBroadcaster {
 	private record EditPayload(String wiki, String title, String user, boolean bot, Long changeSize) {
 	}
 
-	private record BurstPayload(UUID burstId, String level, String title, String wiki, String message, String summary) {
+	private record BurstPayload(UUID burstId, String title, String wiki, String message, String summary) {
 	}
 
 	private record SummaryPayload(String wiki, String title, String summary, long elapsedMs) {

@@ -2,7 +2,6 @@ package com.tony.wikibard.flow;
 
 import com.tony.wikibard.core.model.ArticleEdit;
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.SummaryOutcome;
 import com.tony.wikibard.core.model.SummaryStatus;
 import com.tony.wikibard.core.port.in.DetectEditBurstUseCase;
@@ -63,7 +62,6 @@ class BurstHistoryFlowIT {
 		assertEquals("원인\n전말", completed.summary());
 		assertEquals(900L, completed.summaryElapsedMs());
 		assertEquals(1, completed.summaryAttempts());
-		assertEquals(BurstLevel.LOCAL, completed.level());
 		assertEquals(3L, completed.editCount());
 		assertEquals(2L, completed.uniqueEditorCount());
 		assertNotNull(completed.summarizedAt());

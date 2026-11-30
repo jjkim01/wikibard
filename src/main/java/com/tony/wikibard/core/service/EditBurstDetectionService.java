@@ -3,7 +3,6 @@ package com.tony.wikibard.core.service;
 import com.tony.wikibard.core.model.ArticleEdit;
 import com.tony.wikibard.core.model.BurstAlert;
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.BurstTask;
 import com.tony.wikibard.core.port.in.DetectEditBurstUseCase;
 import com.tony.wikibard.core.port.out.BurstNotificationPort;
@@ -19,17 +18,17 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * 동일 문서가 최근 5분 안에 3회 이상, 서로 다른 편집자 2명 이상으로 수정되면 버스트로 알린다.
- * 여러 언어판이 같은 제목을 고치면 글로벌 속보로 구분하고, 사람 편집이 없는 봇 작업은 알리지 않는다.
- * 임계값 이후 5분은 재알림을 막는다.
+ * 같은 문서를 최근 5분 안에 사람 2명 이상이 3번 이상 편집하면 속보로 알린다.
+ * 봇 편집은 편집 수에도 편집자 수에도 세지 않는다. 사람 한 명의 편집을 봇이 되돌리는 식의 움직임을 걸러 내기 위해서다.
+ * 속보는 언어판별 문서(위키와 제목) 단위로 판정한다. 알린 뒤 5분은 같은 문서를 다시 알리지 않는다.
  */
 public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 
 	static final long WINDOW_MILLIS = 300_000L;
 
-	static final long BURST_THRESHOLD = 3L;
+	static final long HUMAN_EDIT_THRESHOLD = 3L;
 
-	static final long UNIQUE_EDITOR_THRESHOLD = 2L;
+	static final long HUMAN_EDITOR_THRESHOLD = 2L;
 
 	static final long COOLDOWN_MILLIS = 300_000L;
 
@@ -74,56 +73,42 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 				key,
 				botWindowKey(event),
 				userWindowKey(event),
-				globalWindowKey(event),
 				now,
 				from,
 				memberOf(event, now),
 				event.user(),
-				event.wiki(),
 				event.bot()));
 
 		long count = counts.edits();
-		if (count < BURST_THRESHOLD) {
-			return;
-		}
-		long uniqueUsers = counts.uniqueUsers();
-		if (uniqueUsers < UNIQUE_EDITOR_THRESHOLD) {
-			return;
-		}
 		long botCount = counts.botEdits();
 		long userCount = Math.max(0L, count - botCount);
-		if (userCount == 0) {
+		if (userCount < HUMAN_EDIT_THRESHOLD) {
+			return;
+		}
+		long uniqueUsers = counts.uniqueHumanEditors();
+		if (uniqueUsers < HUMAN_EDITOR_THRESHOLD) {
 			return;
 		}
 		if (!cooldownPort.tryAcquire(cooldownKey(event), now, COOLDOWN_MILLIS)) {
 			return;
 		}
 
-		long activeWikis = counts.activeWikis();
-		BurstLevel level = activeWikis >= 2 ? BurstLevel.GLOBAL : BurstLevel.LOCAL;
-		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d · 언어 %d"
-				.formatted(count, userCount, uniqueUsers, activeWikis);
-		String message = "%s 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명, 참여 언어 %d개), 마지막 편집자=%s, 링크=%s"
-				.formatted(prefixOf(level), event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, activeWikis, event.user(), event.url());
+		String stats = "최근 5분 %d회 · 사람 %d · 고유 편집자 %d"
+				.formatted(count, userCount, uniqueUsers);
+		String message = "[ℹ️ 위키 속보] 문서=%s, 위키=%s, 최근 5분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s, 링크=%s"
+				.formatted(event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, event.user(), event.url());
 		long triggeredAt = clock.millis();
 		UUID burstId = UUID.randomUUID();
 		boolean queued = burstTaskOutboxPort.saveDetected(
 				BurstHistory.detected(
-						burstId, event.wiki(), event.title(), level, count, userCount, uniqueUsers, activeWikis,
+						burstId, event.wiki(), event.title(), count, userCount, uniqueUsers,
 						Instant.ofEpochMilli(triggeredAt)),
 				new BurstTask(event.wiki(), event.title(), count, stats, triggeredAt, burstId));
-		notificationPort.sendBurst(new BurstAlert(burstId, event.wiki(), event.title(), level, message, stats));
+		notificationPort.sendBurst(new BurstAlert(burstId, event.wiki(), event.title(), message, stats));
 		if (!queued) {
 			notificationPort.updateStatus(event.wiki(), event.title(), BurstSummaryService.STATUS_FAILED);
 			notificationPort.updateSummary(event.wiki(), event.title(), stats, 0L);
 		}
-	}
-
-	private static String prefixOf(BurstLevel level) {
-		if (level == BurstLevel.GLOBAL) {
-			return "[🚨 위키 글로벌 속보]";
-		}
-		return "[ℹ️ 위키 속보]";
 	}
 
 	private static String cooldownKey(ArticleEdit event) {
@@ -140,10 +125,6 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 
 	private static String userWindowKey(ArticleEdit event) {
 		return "wiki:burst:users:" + event.wiki() + ":" + event.title();
-	}
-
-	private static String globalWindowKey(ArticleEdit event) {
-		return "wiki:burst:global:" + event.title();
 	}
 
 	private static String memberOf(ArticleEdit event, long now) {

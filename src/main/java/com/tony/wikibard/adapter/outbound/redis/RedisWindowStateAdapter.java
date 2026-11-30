@@ -34,15 +34,14 @@ public class RedisWindowStateAdapter implements WindowStateStorePort {
 	public WindowCounts observe(WindowObservation observation) {
 		List<Object> raw = redisTemplate.execute(
 				windowObserve,
-				List.of(observation.articleKey(), observation.botKey(), observation.userKey(), observation.globalKey()),
+				List.of(observation.articleKey(), observation.botKey(), observation.userKey()),
 				Long.toString(observation.nowEpochMillis()),
 				Long.toString(observation.fromEpochMillisInclusive()),
 				observation.member(),
 				observation.user(),
-				observation.wiki(),
 				observation.bot() ? "1" : "0",
 				Long.toString(KEY_TTL_MILLIS));
-		return new WindowCounts(asLong(raw, 0), asLong(raw, 1), asLong(raw, 2), asLong(raw, 3));
+		return new WindowCounts(asLong(raw, 0), asLong(raw, 1), asLong(raw, 2));
 	}
 
 	@SuppressWarnings({"rawtypes", "unchecked"})

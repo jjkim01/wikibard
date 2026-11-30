@@ -2,7 +2,6 @@ package com.tony.wikibard.adapter.outbound.jpa;
 
 import com.tony.wikibard.adapter.shared.WikibardMeters;
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.SummaryOutcome;
 import com.tony.wikibard.core.model.SummaryStatus;
 import com.tony.wikibard.support.PostgresContainerConfiguration;
@@ -151,7 +150,7 @@ class BurstHistoryJpaAdapterIT {
 	}
 
 	private static BurstHistory detected(UUID id, String title, Instant at) {
-		return BurstHistory.detected(id, "enwiki", title, BurstLevel.LOCAL, 3L, 3L, 2L, 1L, at);
+		return BurstHistory.detected(id, "enwiki", title, 3L, 3L, 2L, at);
 	}
 
 }

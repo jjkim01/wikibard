@@ -16,11 +16,9 @@ public record BurstHistory(
 		UUID id,
 		String wiki,
 		String title,
-		BurstLevel level,
 		long editCount,
 		long humanEditCount,
 		long uniqueEditorCount,
-		long activeWikiCount,
 		SummaryStatus summaryStatus,
 		SummaryOutcome summaryOutcome,
 		String summary,
@@ -33,14 +31,12 @@ public record BurstHistory(
 			UUID id,
 			String wiki,
 			String title,
-			BurstLevel level,
 			long editCount,
 			long humanEditCount,
 			long uniqueEditorCount,
-			long activeWikiCount,
 			Instant detectedAt) {
-		return new BurstHistory(id, wiki, title, level, editCount, humanEditCount, uniqueEditorCount,
-				activeWikiCount, SummaryStatus.PENDING, null, null, null, 0, detectedAt, null);
+		return new BurstHistory(id, wiki, title, editCount, humanEditCount, uniqueEditorCount,
+				SummaryStatus.PENDING, null, null, null, 0, detectedAt, null);
 	}
 
 }

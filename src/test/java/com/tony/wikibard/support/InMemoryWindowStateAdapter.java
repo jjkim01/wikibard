@@ -24,15 +24,15 @@ public class InMemoryWindowStateAdapter implements WindowStateStorePort {
 		if (observation.bot()) {
 			record(observation.botKey(), observation.nowEpochMillis(), observation.member());
 		}
-		record(observation.userKey(), observation.nowEpochMillis(), observation.user());
-		record(observation.globalKey(), observation.nowEpochMillis(), observation.wiki());
+		if (!observation.bot()) {
+			record(observation.userKey(), observation.nowEpochMillis(), observation.user());
+		}
 		long from = observation.fromEpochMillisInclusive();
 		long now = observation.nowEpochMillis();
 		return new WindowCounts(
 				countBetween(observation.articleKey(), from, now),
 				countBetween(observation.userKey(), from, now),
-				countBetween(observation.botKey(), from, now),
-				countBetween(observation.globalKey(), from, now));
+				countBetween(observation.botKey(), from, now));
 	}
 
 	private void record(String key, long epochMillis, String member) {

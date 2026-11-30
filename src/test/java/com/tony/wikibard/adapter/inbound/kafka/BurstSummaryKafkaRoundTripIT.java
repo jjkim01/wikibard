@@ -1,7 +1,6 @@
 package com.tony.wikibard.adapter.inbound.kafka;
 
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.BurstTask;
 import com.tony.wikibard.core.model.SummaryStatus;
 import com.tony.wikibard.core.port.out.ArticleSummaryPort;
@@ -59,12 +58,12 @@ class BurstSummaryKafkaRoundTripIT {
 
 		UUID burstId = UUID.randomUUID();
 		burstTaskOutboxPort.saveDetected(
-				BurstHistory.detected(burstId, "enwiki", "Wikibard", BurstLevel.LOCAL, 3L, 3L, 2L, 1L, clock.instant()),
+				BurstHistory.detected(burstId, "enwiki", "Wikibard", 3L, 3L, 2L, clock.instant()),
 				new BurstTask(
 						"enwiki",
 						"Wikibard",
 						3L,
-						"최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1",
+						"최근 5분 3회 · 사람 3 · 고유 편집자 2",
 						clock.millis(),
 						burstId));
 

@@ -1,7 +1,6 @@
 package com.tony.wikibard.adapter.outbound.jpa;
 
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.SummaryOutcome;
 import com.tony.wikibard.core.model.SummaryStatus;
 import jakarta.persistence.Column;
@@ -34,10 +33,6 @@ class BurstHistoryEntity implements Persistable<UUID> {
 	@Column(nullable = false)
 	private String title;
 
-	@Enumerated(EnumType.STRING)
-	@Column(nullable = false)
-	private BurstLevel level;
-
 	@Column(name = "edit_count", nullable = false)
 	private long editCount;
 
@@ -46,9 +41,6 @@ class BurstHistoryEntity implements Persistable<UUID> {
 
 	@Column(name = "unique_editor_count", nullable = false)
 	private long uniqueEditorCount;
-
-	@Column(name = "active_wiki_count", nullable = false)
-	private long activeWikiCount;
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "summary_status", nullable = false)
@@ -83,11 +75,9 @@ class BurstHistoryEntity implements Persistable<UUID> {
 		entity.id = history.id();
 		entity.wiki = history.wiki();
 		entity.title = history.title();
-		entity.level = history.level();
 		entity.editCount = history.editCount();
 		entity.humanEditCount = history.humanEditCount();
 		entity.uniqueEditorCount = history.uniqueEditorCount();
-		entity.activeWikiCount = history.activeWikiCount();
 		entity.summaryStatus = history.summaryStatus();
 		entity.summaryOutcome = history.summaryOutcome();
 		entity.summary = history.summary();
@@ -100,8 +90,8 @@ class BurstHistoryEntity implements Persistable<UUID> {
 	}
 
 	BurstHistory toDomain() {
-		return new BurstHistory(id, wiki, title, level, editCount, humanEditCount, uniqueEditorCount,
-				activeWikiCount, summaryStatus, summaryOutcome, summary, summaryElapsedMs, summaryAttempts,
+		return new BurstHistory(id, wiki, title, editCount, humanEditCount, uniqueEditorCount,
+				summaryStatus, summaryOutcome, summary, summaryElapsedMs, summaryAttempts,
 				detectedAt, summarizedAt);
 	}
 

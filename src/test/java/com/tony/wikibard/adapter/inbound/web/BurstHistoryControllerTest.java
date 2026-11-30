@@ -1,7 +1,6 @@
 package com.tony.wikibard.adapter.inbound.web;
 
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.SummaryOutcome;
 import com.tony.wikibard.core.model.SummaryStatus;
 import org.junit.jupiter.api.Test;
@@ -27,7 +26,7 @@ class BurstHistoryControllerTest {
 	private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new BurstHistoryController(limit -> {
 		requestedLimits.add(limit);
 		return List.of(new BurstHistory(
-				ID, "enwiki", "Wikibard", BurstLevel.GLOBAL, 5, 4, 3, 2, SummaryStatus.COMPLETED, SummaryOutcome.AI,
+				ID, "enwiki", "Wikibard", 5, 4, 3, SummaryStatus.COMPLETED, SummaryOutcome.AI,
 				"원인\n전말", 1200L, 1, Instant.parse("2026-11-14T00:00:00Z"), Instant.parse("2026-11-14T00:00:03Z")));
 	})).build();
 
@@ -37,7 +36,7 @@ class BurstHistoryControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$[0].id").value(ID.toString()))
 				.andExpect(jsonPath("$[0].title").value("Wikibard"))
-				.andExpect(jsonPath("$[0].level").value("GLOBAL"))
+				.andExpect(jsonPath("$[0].level").doesNotExist())
 				.andExpect(jsonPath("$[0].summaryStatus").value("COMPLETED"))
 				.andExpect(jsonPath("$[0].summaryOutcome").value("AI"))
 				.andExpect(jsonPath("$[0].summary").value("원인\n전말"))

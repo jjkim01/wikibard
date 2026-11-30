@@ -6,7 +6,7 @@ package com.tony.wikibard.core.port.out;
 public interface WindowStateStorePort {
 
 	/**
-	 * 편집 한 건을 네 개의 윈도우에 기록하고, 같은 시각 기준으로 센 건수를 돌려준다.
+	 * 편집 한 건을 세 개의 윈도우에 기록하고, 같은 시각 기준으로 센 건수를 돌려준다.
 	 * 기록과 집계는 하나의 원자적 연산이어야 한다.
 	 */
 	WindowCounts observe(WindowObservation observation);

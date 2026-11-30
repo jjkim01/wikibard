@@ -42,10 +42,10 @@ class RedisWindowStateAdapterIT {
 	void countsThreeDistinctMembersInTheInclusiveWindow() {
 		String article = key();
 		long from = T0 - 300_000L;
-		adapter.observe(observation(article, T0, from, "a", "ann", "enwiki", false));
-		adapter.observe(observation(article, T0 + 1_000, from, "b", "ann", "enwiki", false));
+		adapter.observe(observation(article, T0, from, "a", "ann", false));
+		adapter.observe(observation(article, T0 + 1_000, from, "b", "ann", false));
 
-		WindowCounts counts = adapter.observe(observation(article, T0 + 2_000, from, "c", "ann", "enwiki", false));
+		WindowCounts counts = adapter.observe(observation(article, T0 + 2_000, from, "c", "ann", false));
 
 		assertEquals(3L, counts.edits());
 	}
@@ -54,11 +54,11 @@ class RedisWindowStateAdapterIT {
 	void doesNotIncreaseTheCountWhenTheSameMemberIsObservedAgain() {
 		String article = key();
 		long from = T0 - 300_000L;
-		adapter.observe(observation(article, T0, from, "a", "ann", "enwiki", false));
-		adapter.observe(observation(article, T0 + 1_000, from, "b", "ann", "enwiki", false));
-		adapter.observe(observation(article, T0 + 2_000, from, "c", "ann", "enwiki", false));
+		adapter.observe(observation(article, T0, from, "a", "ann", false));
+		adapter.observe(observation(article, T0 + 1_000, from, "b", "ann", false));
+		adapter.observe(observation(article, T0 + 2_000, from, "c", "ann", false));
 
-		WindowCounts counts = adapter.observe(observation(article, T0 + 2_500, from, "b", "ann", "enwiki", false));
+		WindowCounts counts = adapter.observe(observation(article, T0 + 2_500, from, "b", "ann", false));
 
 		assertEquals(3L, counts.edits());
 		assertEquals(3L, redis.opsForZSet().zCard(article));
@@ -67,7 +67,7 @@ class RedisWindowStateAdapterIT {
 	@Test
 	void setsKeyTtlWithinTenMinutes() {
 		String article = key();
-		adapter.observe(observation(article, T0, T0 - 300_000L, "a", "ann", "enwiki", false));
+		adapter.observe(observation(article, T0, T0 - 300_000L, "a", "ann", false));
 
 		Long ttl = redis.getExpire(article);
 		assertNotNull(ttl);
@@ -81,7 +81,7 @@ class RedisWindowStateAdapterIT {
 		long from = now - 300_000L;
 		redis.opsForZSet().add(article, "edge", from);
 
-		WindowCounts counts = adapter.observe(observation(article, now, from, "fresh", "ann", "enwiki", false));
+		WindowCounts counts = adapter.observe(observation(article, now, from, "fresh", "ann", false));
 
 		assertEquals(2L, counts.edits());
 		assertNotNull(redis.opsForZSet().score(article, "edge"));
@@ -94,7 +94,7 @@ class RedisWindowStateAdapterIT {
 		long from = now - 300_000L;
 		redis.opsForZSet().add(article, "stale", from - 1);
 
-		WindowCounts counts = adapter.observe(observation(article, now, from, "fresh", "ann", "enwiki", false));
+		WindowCounts counts = adapter.observe(observation(article, now, from, "fresh", "ann", false));
 
 		assertEquals(1L, counts.edits());
 		assertEquals(1L, redis.opsForZSet().zCard(article));
@@ -107,12 +107,25 @@ class RedisWindowStateAdapterIT {
 		WindowCounts latest = null;
 		for (int i = 0; i < 3; i++) {
 			long now = T0 + i;
-			latest = adapter.observe(observation(article, now, now - 300_000L, "edit-" + i, "ann", "enwiki", false));
+			latest = adapter.observe(observation(article, now, now - 300_000L, "edit-" + i, "ann", false));
 		}
 
 		assertNotNull(latest);
 		assertEquals(3L, latest.edits());
-		assertEquals(1L, latest.uniqueUsers());
+		assertEquals(1L, latest.uniqueHumanEditors());
+	}
+
+	@Test
+	void observeDoesNotCountBotsAsEditors() {
+		String article = key();
+		long from = T0 - 300_000L;
+		adapter.observe(observation(article, T0, from, "edit-1", "ann", false));
+		adapter.observe(observation(article, T0 + 1, from, "edit-2", "fix-bot", true));
+		WindowCounts latest = adapter.observe(observation(article, T0 + 2, from, "edit-3", "other-bot", true));
+
+		assertEquals(3L, latest.edits());
+		assertEquals(2L, latest.botEdits());
+		assertEquals(1L, latest.uniqueHumanEditors());
 	}
 
 	@Test
@@ -122,10 +135,9 @@ class RedisWindowStateAdapterIT {
 		long[] times = {T0, T0 + 60_000L, T0 + 120_000L, T0 + 300_000L, T0 + 300_001L, T0 + 360_000L, T0 + 420_000L, T0 + 480_000L, T0 + 540_000L, T0 + 600_000L};
 		String[] users = {"ann", "bea", "ann", "cara", "dan", "ann", "bea", "erin", "bot", "cara"};
 		boolean[] bots = {false, true, false, false, false, false, false, true, true, false};
-		String[] wikis = {"enwiki", "enwiki", "dewiki", "enwiki", "enwiki", "frwiki", "enwiki", "enwiki", "dewiki", "enwiki"};
 		for (int i = 0; i < times.length; i++) {
 			long from = times[i] - 300_000L;
-			WindowObservation observation = observation(article, times[i], from, "m-" + i, users[i], wikis[i], bots[i]);
+			WindowObservation observation = observation(article, times[i], from, "m-" + i, users[i], bots[i]);
 			assertEquals(memory.observe(observation), adapter.observe(observation));
 		}
 	}
@@ -139,7 +151,7 @@ class RedisWindowStateAdapterIT {
 		String[] users = {null, null, "ann"};
 		WindowCounts latest = null;
 		for (int i = 0; i < members.length; i++) {
-			WindowObservation observation = observation(article, T0 + i, from, members[i], users[i], "enwiki", false);
+			WindowObservation observation = observation(article, T0 + i, from, members[i], users[i], false);
 			WindowCounts inMemory = memory.observe(observation);
 			WindowCounts inRedis = adapter.observe(observation);
 			assertEquals(inMemory, inRedis);
@@ -148,7 +160,7 @@ class RedisWindowStateAdapterIT {
 
 		assertNotNull(latest);
 		assertEquals(3L, latest.edits());
-		assertEquals(2L, latest.uniqueUsers());
+		assertEquals(2L, latest.uniqueHumanEditors());
 	}
 
 	@Test
@@ -167,7 +179,7 @@ class RedisWindowStateAdapterIT {
 			pool.submit(() -> {
 				try {
 					start.await();
-					WindowCounts counts = adapter.observe(observation(article, now, from, "m-" + index, "user-" + index, "enwiki", false));
+					WindowCounts counts = adapter.observe(observation(article, now, from, "m-" + index, "user-" + index, false));
 					seen[index] = counts.edits();
 				}
 				catch (Throwable ex) {
@@ -193,18 +205,15 @@ class RedisWindowStateAdapterIT {
 		assertEquals(16L, redis.opsForZSet().zCard(article));
 	}
 
-	private static WindowObservation observation(String article, long now, long from, String member, String user, String wiki, boolean bot) {
-		String suffix = article.substring(article.lastIndexOf(':') + 1);
+	private static WindowObservation observation(String article, long now, long from, String member, String user, boolean bot) {
 		return new WindowObservation(
 				article,
 				article + ":bot",
 				article + ":users",
-				"wiki:burst:global:" + suffix,
 				now,
 				from,
 				member,
 				user,
-				wiki,
 				bot);
 	}
 

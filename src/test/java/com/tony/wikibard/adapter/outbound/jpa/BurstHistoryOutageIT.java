@@ -2,7 +2,6 @@ package com.tony.wikibard.adapter.outbound.jpa;
 
 import com.tony.wikibard.adapter.shared.WikibardMeters;
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.BurstTask;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -100,7 +99,7 @@ class BurstHistoryOutageIT {
 	}
 
 	private static BurstHistory detected() {
-		return BurstHistory.detected(UUID.randomUUID(), "enwiki", "Wikibard", BurstLevel.LOCAL, 3L, 3L, 2L, 1L, Instant.now());
+		return BurstHistory.detected(UUID.randomUUID(), "enwiki", "Wikibard", 3L, 3L, 2L, Instant.now());
 	}
 
 }

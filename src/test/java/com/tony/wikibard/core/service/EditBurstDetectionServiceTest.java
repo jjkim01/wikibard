@@ -3,7 +3,6 @@ package com.tony.wikibard.core.service;
 import com.tony.wikibard.core.model.ArticleEdit;
 import com.tony.wikibard.core.model.BurstAlert;
 import com.tony.wikibard.core.model.BurstHistory;
-import com.tony.wikibard.core.model.BurstLevel;
 import com.tony.wikibard.core.model.BurstTask;
 import com.tony.wikibard.core.model.SummaryStatus;
 import com.tony.wikibard.core.port.out.BurstNotificationPort;
@@ -99,19 +98,18 @@ class EditBurstDetectionServiceTest {
 	@Test
 	void recordsADetectedBurstAsPendingBeforeItIsAnnounced() {
 		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-1"));
-		service.detect(edit("enwiki", "Wikibard", "editor-b", true, "en-2"));
-		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-3"));
+		service.detect(edit("enwiki", "Wikibard", "fix-bot", true, "en-2"));
+		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "en-3"));
+		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-4"));
 
 		assertEquals(1, outbox.detected().size());
 		BurstHistory recorded = outbox.detected().get(0);
 		assertEquals(notifications.alerts.get(0).burstId(), recorded.id());
 		assertEquals("enwiki", recorded.wiki());
 		assertEquals("Wikibard", recorded.title());
-		assertEquals(BurstLevel.LOCAL, recorded.level());
-		assertEquals(3L, recorded.editCount());
-		assertEquals(2L, recorded.humanEditCount());
+		assertEquals(4L, recorded.editCount());
+		assertEquals(3L, recorded.humanEditCount());
 		assertEquals(2L, recorded.uniqueEditorCount());
-		assertEquals(1L, recorded.activeWikiCount());
 		assertEquals(SummaryStatus.PENDING, recorded.summaryStatus());
 		assertEquals(0, recorded.summaryAttempts());
 		assertEquals(START, recorded.detectedAt());
@@ -123,17 +121,6 @@ class EditBurstDetectionServiceTest {
 		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "en-2"));
 
 		assertTrue(outbox.detected().isEmpty());
-	}
-
-	@Test
-	void recordsAGlobalBurstWithItsLanguageCount() {
-		service.detect(edit("frwiki", "Wikibard", "editor-fr", false, "fr-1"));
-		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-1"));
-		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "en-2"));
-		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-3"));
-
-		assertEquals(BurstLevel.GLOBAL, outbox.detected().get(0).level());
-		assertEquals(2L, outbox.detected().get(0).activeWikiCount());
 	}
 
 	@Test
@@ -241,29 +228,15 @@ class EditBurstDetectionServiceTest {
 			service.detect(edit("kowiki", "손흥민", "편집봇", true, "bot-" + i));
 		}
 		for (int i = 0; i < 8; i++) {
-			service.detect(edit("kowiki", "손흥민", "축구팬", false, "human-" + i, url));
+			service.detect(edit("kowiki", "손흥민", i % 2 == 0 ? "축구팬" : "야구팬", false, "human-" + i, url));
 		}
 
 		assertEquals(1, notifications.messages.size());
 		String message = notifications.messages.get(0);
 		assertTrue(message.startsWith("[ℹ️ 위키 속보]"));
-		assertTrue(message.contains("최근 5분 편집=3회 (사람 1회, 봇 2회, 고유 편집자 2명, 참여 언어 1개)"));
+		assertTrue(message.contains("최근 5분 편집=5회 (사람 3회, 봇 2회, 고유 편집자 2명)"));
 		assertTrue(message.contains("마지막 편집자=축구팬"));
 		assertTrue(message.contains("링크=" + url));
-	}
-
-	@Test
-	void sendsGlobalAlertWhenTheSameTitleBurstsAcrossWikis() {
-		service.detect(edit("frwiki", "Wikibard", "editor-fr", false, "fr-1"));
-		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-1"));
-		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "en-2"));
-		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-3"));
-
-		assertEquals(1, notifications.messages.size());
-		String message = notifications.messages.get(0);
-		assertTrue(message.startsWith("[🚨 위키 글로벌 속보]"));
-		assertEquals(BurstLevel.GLOBAL, notifications.alerts.get(0).level());
-		assertTrue(message.contains("참여 언어 2개"));
 	}
 
 	@Test
@@ -301,8 +274,8 @@ class EditBurstDetectionServiceTest {
 		assertEquals("enwiki", tasks.get(0).wiki());
 		assertEquals("Wikibard", tasks.get(0).title());
 		assertEquals(3L, tasks.get(0).editCount());
-		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", tasks.get(0).stats());
-		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", summaries.get(0));
+		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2", tasks.get(0).stats());
+		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2", summaries.get(0));
 		assertTrue(tasks.get(0).triggeredAt() > 0L);
 	}
 
@@ -339,9 +312,33 @@ class EditBurstDetectionServiceTest {
 		summarizing.detect(edit("enwiki", "Wikibard", "editor-b", false, "en-2"));
 		summarizing.detect(edit("enwiki", "Wikibard", "editor-a", false, "en-3"));
 
-		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2 · 언어 1", immediate.get(0));
+		assertEquals("최근 5분 3회 · 사람 3 · 고유 편집자 2", immediate.get(0));
 		assertEquals(1, tasks.size());
 		assertTrue(updates.isEmpty());
+	}
+
+	@Test
+	void doesNotAlertWhenABotKeepsRevertingOneHuman() {
+		for (int i = 0; i < 3; i++) {
+			service.detect(edit("enwiki", "Wikibard", "vandal", false, "vandal-" + i));
+			service.detect(edit("enwiki", "Wikibard", "revert-bot", true, "revert-" + i));
+		}
+
+		assertTrue(notifications.alerts.isEmpty());
+		assertTrue(outbox.detected().isEmpty());
+	}
+
+	@Test
+	void doesNotCountBotEditsTowardTheThreeEdits() {
+		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "mix-1"));
+		service.detect(edit("enwiki", "Wikibard", "helper-bot", true, "mix-2"));
+		service.detect(edit("enwiki", "Wikibard", "editor-b", false, "mix-3"));
+
+		assertTrue(notifications.alerts.isEmpty());
+
+		service.detect(edit("enwiki", "Wikibard", "editor-a", false, "mix-4"));
+
+		assertEquals(1, notifications.alerts.size());
 	}
 
 	@Test

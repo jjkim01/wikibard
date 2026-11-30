@@ -4,16 +4,16 @@
 
 ## 주요 기술
 
-Java 21, Spring Boot 4.1, Kafka, Redis, PostgreSQL, Spring AI(Groq), SSE(Server-Sent Events)
+Java 21, Spring Boot 4.1, Kafka, Redis, PostgreSQL, Spring AI(OpenAI 호환 LLM, 기본 Groq), SSE(Server-Sent Events)
 
 ## 주요 기능
 
 - **공 흐름 출력**: 본문 편집이 들어올 때마다 왼쪽에서 오른쪽으로 공이 흘러갑니다. 사람에 의한 편집은 노란공, 봇에 의한 편집은 회색 작은공, 속보가 감지되면 파란 큰 공으로 보여줍니다.
 - **소리 재생**: 본문 편집이 들어올 때마다 소리가 재생됩니다. 사람에 의한 편집은 맑은 종소리, 봇에 의한 편집은 가볍게 튕기는 건반 소리입니다. 속보가 감지되면 현악 소리가 길게 울립니다. 아이디어와 음원은 [Listen to Wikipedia](https://github.com/hatnote/listen-to-wikipedia)에서 빌려 왔습니다.
   - 문서의 수정 바이트 수를 받아서, 수정된 내용이 많을수록 낮은 음으로 울립니다.
-- **속보 감지**: 같은 문서를 5분 안에 2명 이상의 사람이 3번 이상 편집하면 속보로 보고, 편집 내용을 카드 형태로 브라우저에 보여줍니다.
+- **속보 감지**: 같은 문서를 10분 안에 2명 이상의 사람이 3번 이상 편집하면 속보로 보고, 편집 내용을 카드 형태로 브라우저에 보여줍니다.
   - 봇에 의한 편집은 세지 않습니다.
-  - 한 번 카드로 띄운 문서는 5분 동안 다시 띄우지 않습니다.
+  - 한 번 카드로 띄운 문서는 10분 동안 다시 띄우지 않습니다.
 - **편집 내용 요약**: 감지된 문서의 최근 변경 내용을 LLM이 두 줄로 요약해 카드에 보여줍니다. 카드가 뜨고 약 2초 뒤에 요약이 채워집니다.
 
 ## 아키텍처
@@ -21,7 +21,7 @@ Java 21, Spring Boot 4.1, Kafka, Redis, PostgreSQL, Spring AI(Groq), SSE(Server-
 ```mermaid
 flowchart TD
   WM["위키백과<br/>편집 스트림"] --> K1[("Kafka<br/>편집 이벤트 큐")]
-  K1 --> CORE["본문 편집만 걸러<br/>브라우저로 전달<br/>Redis에 최근 5분 편집 기록"]
+  K1 --> CORE["본문 편집만 걸러<br/>브라우저로 전달,<br/>Redis에 최근 10분   편집 기록"]
   CORE -->|"공 출력, 소리 재생"| UI["브라우저"]
   CORE --> COND{"속보 조건을<br/>채웠는가"}
   COND -->|"아니오<br/>공 출력, 소리 재생만"| END(["종료"])
@@ -36,9 +36,9 @@ flowchart TD
 ### 설계 결정
 
 - **편집 내용 요약 큐 분리**: LLM 호출은 외부 네트워크와 모델 연산을 거치므로 내부 통신보다 오래 걸리고 처리 시간이 외부 서비스에 좌우됩니다. 그래서 편집 내용 요약 작업은 별도 큐로 분리해 속보 판정이 지연되지 않게 했습니다. 설계 초기엔 LLM 호출 공급자로 NVIDIA NIM을 사용했는데, 응답을 받기까지 30~60초가 걸리거나 타임아웃으로 실패했습니다. 이 부분을 개선하기 위해 구간별 측정 로그로 지연이 LLM 호출 구간에 몰려 있는 것을 확인했고, 공급자를 NVIDIA NIM에서 Groq로 바꾼 뒤에는 38번 호출이 모두 2초 안에 응답했고, 응답 시간의 중앙값은 1.12초로 응답 성공률과 처리 시간이 크게 개선되었습니다.
-- **Redis Lua 윈도우**: 최근 5분 편집은 Redis에 문서, 봇, 편집자 3개의 목록으로 기록합니다. 편집이 들어올 때마다 세 목록에 기록하고, 5분 지난 기록을 지우고, 개수를 셉니다. 이 작업을 Lua 스크립트 하나로 묶어 Redis에 한 번만 요청하고, 처리하는 동안 다른 편집이 끼어들지 않게 했습니다.
+- **Redis Lua 윈도우**: 최근 10분 편집은 Redis에 문서, 봇, 편집자 3개의 목록으로 기록합니다. 편집이 들어올 때마다 세 목록에 기록하고, 10분 지난 기록을 지우고, 개수를 셉니다. 이 작업을 Lua 스크립트 하나로 묶어 Redis에 한 번만 요청하고, 처리하는 동안 다른 편집이 끼어들지 않게 했습니다.
 - **트랜잭션 아웃박스**: 속보 이력과 요약 요청은 트랜잭션 아웃박스로 한 번에 저장하므로, 저장과 발행 사이에 앱이 죽어도 요약 요청이 사라지지 않습니다. 그 대가로 DB가 죽어 있는 동안 생긴 속보는 이력도 요약도 남지 않습니다. 이 서비스에서는 위키 편집의 흐름과 그 편집의 의미를 제공하는 것을 속보 감지 자체보다 중요하게 생각했습니다.
-- **DB 장애 격리**: 이력 저장은 DB가 죽어도 실패만 기록하고 넘어갑니다. 그런데 DB를 실제로 멈춰 보니, 커넥션 풀(HikariCP)이 연결을 기다리는 기본 시간 30초 동안 편집 처리 전체가 멈췄습니다. 그래서 연결 대기를 1초로 줄였습니다. 정상 상태에서는 연결을 받는 데 평균 2ms, 길어도 7ms가 걸려서(로컬 10분 실행, 594회), 1초 안에 연결을 못 받으면 DB 장애로 보고 포기해도 됩니다. DB를 실제로 멈추는 테스트로 이 동작을 확인합니다.
+- **DB 장애 격리**: DB가 죽어도 편집 처리가 멈추지 않도록, DB 연결은 1초까지만 기다립니다. 이력 저장은 실패하면 기록만 하고 넘어가게 만들었지만, DB를 실제로 멈춰 보니 커넥션 풀(HikariCP)이 연결을 기다리는 기본 시간 30초 동안 편집 처리 전체가 멈췄습니다. 정상 상태에서는 연결을 받는 데 평균 2ms, 길어도 7ms가 걸리므로(로컬 10분 실행, 594회) 1초 안에 연결을 못 받으면 DB 장애로 보고 포기합니다. 이 동작은 DB를 실제로 멈추는 테스트로 확인합니다.
 - **헥사고날 아키텍처**: 속보 판정 로직(코어)을 가운데 두고 Kafka, Redis, DB 같은 기술은 바깥의 어댑터로 분리했습니다. 패키지 사이의 의존 방향은 ArchUnit 규칙 8개로 검사해 규칙을 어기면 빌드가 실패합니다.
 
 토픽 이름과 패키지 구조, 결정의 근거, 트러블슈팅, 알려진 한계는 [docs/architecture.md](docs/architecture.md)에 있습니다.
@@ -48,12 +48,12 @@ flowchart TD
 필요한 것: JDK 21, Docker.
 
 ```bash
-cp .env.example .env   # .env에 DB 비밀번호와 (선택) Groq API 키를 적습니다
+cp .env.example .env   # .env에 DB 비밀번호와 (선택) LLM API 키를 적습니다
 docker compose up -d   # Redis, Kafka, PostgreSQL
 ./gradlew bootRun
 ```
 
-`.env`는 로컬 개발 전용이며 커밋하지 않습니다. 운영 환경에서는 `.env` 대신 AWS Secrets Manager 같은 비밀 저장소에서 환경 변수로 주입합니다. Groq 키가 없으면 AI 요약 대신 통계 문구로 동작합니다.
+LLM 키(`LLM_API_KEY`)가 없으면 AI 요약 대신 통계 문구로 동작합니다. 요약은 OpenAI 호환 API를 쓰며 기본값은 Groq입니다. 다른 공급자는 `LLM_BASE_URL`과 `LLM_MODEL`로 바꿀 수 있습니다.
 
 브라우저에서 http://localhost:8080 을 열고 화면을 한 번 클릭하면 소리가 납니다.
 
@@ -64,8 +64,14 @@ docker compose up -d   # Redis, Kafka, PostgreSQL
 ./gradlew test       # Testcontainers로 Kafka, Redis, PostgreSQL을 띄우는 통합 테스트 포함
 ```
 
-테스트는 140개입니다. 단위 테스트, Testcontainers 통합 테스트, ArchUnit 구조 테스트가 함께 돕니다. GitHub Actions가 main push와 pull request마다 테스트를 돌리고, 문서만 바뀐 경우에는 건너뜁니다.
+테스트는 단위 테스트, Kafka, Redis, PostgreSQL을 실제로 띄우는 Testcontainers 통합 테스트, 패키지 의존 방향을 검사하는 ArchUnit 구조 테스트로 나뉩니다. GitHub Actions가 main push와 pull request마다 전체 테스트를 실행하고, 문서만 바뀐 경우에는 건너뜁니다.
 
 ## 라이선스
 
-코드는 MIT입니다. 사운드 샘플은 [Listen to Wikipedia](https://github.com/hatnote/listen-to-wikipedia)(BSD 3-Clause)와 [BitListen](https://github.com/MaxLaumeister/Listen-To-Bitcoin)(MIT)의 음원이며, 고지문은 [`sounds/LICENSE`](src/main/resources/static/sounds/LICENSE)에 있습니다. 편집 데이터는 [Wikimedia EventStreams](https://stream.wikimedia.org/)와 MediaWiki Action API에서 받습니다.
+- **코드**: MIT ([`LICENSE`](LICENSE))
+- **사운드 샘플**: [Listen to Wikipedia](https://github.com/hatnote/listen-to-wikipedia) (Stephen LaPorte, Mahmoud Hashemi, BSD 3-Clause) 음원, 수정 없이 사용
+  - 원 출처: [BitListen](https://github.com/lupine-dev/bitlisten) (Maximillian Laumeister, MIT)
+  - 고지문: [`src/main/resources/static/sounds/LICENSE`](src/main/resources/static/sounds/LICENSE)
+- **오디오 라이브러리**: [howler.js](https://github.com/goldfire/howler.js) (MIT)
+- **편집 데이터**: [Wikimedia EventStreams](https://stream.wikimedia.org/), MediaWiki Action API. 위키백과 콘텐츠는 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), 저작권은 각 기여자에게 있음
+- **상표**: Wikipedia, Wikimedia는 Wikimedia Foundation의 상표. 이 프로젝트는 Wikimedia Foundation과 무관하며 후원이나 보증을 받지 않음

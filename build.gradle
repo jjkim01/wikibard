@@ -1,3 +1,15 @@
+// Spring Boot Gradle 플러그인(이미지 빌드 기능)이 빌드 도구 쪽으로 끌어오는 commons-lang3를 취약점이 고쳐진 버전으로 올린다.
+// 앱에는 들어가지 않지만 GitHub 의존성 그래프가 빌드 도구까지 검사해 알림이 뜬다(CVE-2025-48924).
+buildscript {
+	dependencies {
+		constraints {
+			classpath('org.apache.commons:commons-lang3:3.20.0') {
+				because 'CVE-2025-48924가 3.18.0에서 고쳐졌다'
+			}
+		}
+	}
+}
+
 plugins {
 	id 'java'
 	id 'org.springframework.boot' version '4.1.2'
@@ -42,6 +54,17 @@ dependencies {
 	testImplementation 'org.testcontainers:testcontainers-kafka'
 	testImplementation 'org.testcontainers:testcontainers-postgresql'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+	// kafka-clients가 메시지 압축용으로 끌어오는 라이브러리를 취약점이 고쳐진 버전으로 올린다.
+	// Wikibard는 Kafka 압축을 쓰지 않지만, 공개 저장소에서 알려진 취약 버전을 남기지 않는다.
+	constraints {
+		implementation('org.xerial.snappy:snappy-java:1.1.10.9') {
+			because 'snappy-java 1.1.10.8 이하의 취약점(GHSA-xqrx-qh46-34m7 등)이 1.1.10.9에서 고쳐졌다'
+		}
+		implementation('at.yawk.lz4:lz4-java:1.11.4') {
+			because 'lz4-java 1.11.3 이하의 취약점(GHSA-mcr4-qmvw-px4g 등)이 1.11.4에서 고쳐졌다'
+		}
+	}
 }
 
 tasks.named('test') {

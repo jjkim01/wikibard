@@ -880,15 +880,16 @@
 			trim(signals, 8);
 		}
 
-		function findSignal(title) {
-			const cards = signals.querySelectorAll("li");
-			for (const card of cards) {
-				const heading = card.querySelector("h3");
-				if (heading && heading.textContent === title) {
+		// 요약과 상태는 위키와 제목이 모두 같은 카드에만 붙인다. 같은 제목이 다른 위키에도 있을 수 있고,
+		// 맞는 카드가 없으면(카드가 뜬 뒤에 페이지를 연 경우 등) 다른 카드에 붙이지 않고 버린다.
+		// 목록은 최신 카드가 맨 위라, 같은 문서의 카드가 여러 장이면 가장 최근 카드에 붙는다.
+		function findSignal(wiki, title) {
+			for (const card of signals.querySelectorAll("li")) {
+				if (card.dataset.wiki === (wiki || "") && card.dataset.title === (title || "")) {
 					return card;
 				}
 			}
-			return cards[0] || null;
+			return null;
 		}
 
 		// 요약은 누구나 쓸 수 있는 편집 내용을 바탕으로 하므로, 사실로 확인된 내용이 아님을 밝힌다.
@@ -971,7 +972,7 @@
 		});
 		source.addEventListener("summary_status", (event) => {
 			const data = JSON.parse(event.data);
-			const target = findSignal(data.title);
+			const target = findSignal(data.wiki, data.title);
 			if (!target) {
 				return;
 			}
@@ -992,7 +993,7 @@
 			if (typeof data.summary !== "string" || !data.summary.trim()) {
 				return;
 			}
-			const target = findSignal(data.title);
+			const target = findSignal(data.wiki, data.title);
 			const note = target ? target.querySelector(".summary") : null;
 			if (!note) {
 				return;

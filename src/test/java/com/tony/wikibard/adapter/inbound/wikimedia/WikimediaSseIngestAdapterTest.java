@@ -283,7 +283,7 @@ class WikimediaSseIngestAdapterTest {
 			output.flush();
 			sleepQuietly(Duration.ofSeconds(5));
 			exchange.close();
-		}, Duration.ofMillis(300), 2);
+		}, Duration.ofMillis(500), 2, Duration.ofSeconds(10));
 
 		assertTrue(connections >= 2, "조용히 멈춘 연결을 버리고 다시 연결해야 합니다. requests=" + requests.get());
 	}
@@ -298,7 +298,7 @@ class WikimediaSseIngestAdapterTest {
 			try (OutputStream output = exchange.getResponseBody()) {
 				output.write(ONE_EVENT);
 			}
-		}, Duration.ofSeconds(30), 2);
+		}, Duration.ofSeconds(30), 2, Duration.ofSeconds(10));
 
 		assertTrue(connections >= 2, "정상 종료 뒤에도 다시 연결해야 합니다. requests=" + requests.get());
 	}
@@ -320,17 +320,19 @@ class WikimediaSseIngestAdapterTest {
 			}
 			sleepQuietly(Duration.ofSeconds(5));
 			exchange.close();
-		}, Duration.ofMillis(300), Integer.MAX_VALUE);
+		}, Duration.ofMillis(300), Integer.MAX_VALUE, Duration.ofMillis(3_500));
 
 		assertEquals(1, requests.get(), "하트비트가 오는 동안에는 다시 연결하지 않아야 합니다.");
 		assertEquals(1, connections);
 	}
 
 	/**
-	 * 테스트 서버에 연결해 연결 횟수가 enoughConnections에 닿거나 3.5초가 지날 때까지 돌린 뒤, 연결이 맺어진 횟수를 돌려준다.
+	 * 테스트 서버에 연결해 연결 횟수가 enoughConnections에 닿거나 maxWait가 지날 때까지 돌린 뒤, 연결이 맺어진 횟수를
+	 * 돌려준다. 재연결 대기는 실제 값(1초부터, 무작위 흔들림 포함) 대신 짧은 값을 써서, 컴퓨터가 바쁠 때도 결과가
+	 * 대기 시간에 좌우되지 않게 한다.
 	 */
 	private static int runAgainst(com.sun.net.httpserver.HttpHandler handler, Duration readTimeout,
-			int enoughConnections) throws Exception {
+			int enoughConnections, Duration maxWait) throws Exception {
 		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 		ExecutorService executor = Executors.newCachedThreadPool();
 		server.setExecutor(executor);
@@ -348,10 +350,11 @@ class WikimediaSseIngestAdapterTest {
 				"wiki-recentchange",
 				WebClient.create(),
 				registry,
-				readTimeout);
+				readTimeout,
+				WikimediaSseIngestAdapter.reconnectSpec(Duration.ofMillis(50), Duration.ofMillis(200)));
 		try {
 			adapter.run();
-			long deadline = System.nanoTime() + Duration.ofMillis(3_500).toNanos();
+			long deadline = System.nanoTime() + maxWait.toNanos();
 			while (registry.counter(WikibardMeters.INGEST_SSE_CONNECTIONS).count() < enoughConnections
 					&& System.nanoTime() < deadline) {
 				Thread.sleep(50);

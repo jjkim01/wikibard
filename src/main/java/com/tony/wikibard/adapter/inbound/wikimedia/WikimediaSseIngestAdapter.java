@@ -39,9 +39,10 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 	private static final int MAX_IN_MEMORY_SIZE = 2 * 1024 * 1024;
 
 	/**
-	 * 이 시간 동안 이벤트도 주석 줄도 오지 않으면 연결이 조용히 끊긴 것으로 보고 다시 연결한다.
-	 * recentchange 스트림에는 초당 여러 건의 편집이 오므로 30초 침묵은 정상 상황에서 생기지 않는다.
-	 * (같은 스트림을 중계하는 Listen to Wikipedia의 wikimon도 읽기 제한을 30초로 둔다.)
+	 * 읽기 타임아웃. 마지막으로 무언가를 받은 뒤 이 시간 동안 이벤트도 주석 줄도 오지 않으면 연결이 조용히 끊긴
+	 * 것으로 보고 다시 연결한다. 2026-12-01에 recentchange 스트림을 5분 쟀을 때 초당 28.6건이 왔고 이벤트 사이
+	 * 최대 간격은 1.38초였으므로, 30초 침묵은 정상 상황에서 생기지 않는다.
+	 * (같은 스트림을 중계하는 Listen to Wikipedia의 wikimon도 읽기 타임아웃을 30초로 둔다.)
 	 */
 	static final Duration READ_TIMEOUT = Duration.ofSeconds(30);
 
@@ -58,6 +59,8 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 	private final MeterRegistry meterRegistry;
 
 	private final Duration readTimeout;
+
+	private final RetryBackoffSpec reconnect;
 
 	private final AtomicReference<String> lastEventId = new AtomicReference<>();
 
@@ -80,7 +83,7 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 			String topic,
 			WebClient webClient,
 			MeterRegistry meterRegistry) {
-		this(kafkaTemplate, objectMapper, streamUrl, topic, webClient, meterRegistry, READ_TIMEOUT);
+		this(kafkaTemplate, objectMapper, streamUrl, topic, webClient, meterRegistry, READ_TIMEOUT, reconnectSpec());
 	}
 
 	WikimediaSseIngestAdapter(
@@ -90,8 +93,10 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 			String topic,
 			WebClient webClient,
 			MeterRegistry meterRegistry,
-			Duration readTimeout) {
+			Duration readTimeout,
+			RetryBackoffSpec reconnect) {
 		this.readTimeout = readTimeout;
+		this.reconnect = reconnect;
 		this.kafkaTemplate = kafkaTemplate;
 		this.objectMapper = objectMapper;
 		this.streamUrl = streamUrl;
@@ -114,9 +119,17 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 		return !"test.wikipedia.org".equals(serverName) && !"test2.wikipedia.org".equals(serverName);
 	}
 
+	/**
+	 * 지수 백오프로 다시 연결한다. 1초부터 실패할 때마다 대기를 두 배로 늘리되 1분을 넘기지 않고, 포기하지 않는다.
+	 * 연속 실패만 세므로(transientErrors) 연결에 성공하면 다음 장애는 다시 1초부터 시작한다.
+	 */
 	static RetryBackoffSpec reconnectSpec() {
-		return Retry.backoff(Long.MAX_VALUE, Duration.ofSeconds(1))
-				.maxBackoff(Duration.ofMinutes(1))
+		return reconnectSpec(Duration.ofSeconds(1), Duration.ofMinutes(1));
+	}
+
+	static RetryBackoffSpec reconnectSpec(Duration firstBackoff, Duration maxBackoff) {
+		return Retry.backoff(Long.MAX_VALUE, firstBackoff)
+				.maxBackoff(maxBackoff)
 				.jitter(0.5)
 				.transientErrors(true);
 	}
@@ -163,7 +176,7 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 								response.getStatusCode().value());
 					}
 				})
-				.retryWhen(reconnectSpec().doBeforeRetry(signal -> {
+				.retryWhen(reconnect.doBeforeRetry(signal -> {
 					Throwable failure = signal.failure();
 					log.warn("Wikimedia SSE 연결이 끊겼습니다. 재연결합니다. attempt={} cause={}",
 							signal.totalRetriesInARow() + 1,

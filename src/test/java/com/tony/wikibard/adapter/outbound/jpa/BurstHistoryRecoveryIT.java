@@ -16,6 +16,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.awaitility.Awaitility;
 import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -23,6 +24,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 import java.util.List;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -35,6 +37,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>장애는 DB가 새 연결을 받지 않게 하고 이미 맺은 연결을 모두 끊는 것으로 흉내 낸다. 컨테이너를 멈췄다 다시
  * 켜면 포트가 바뀌어 앱이 같은 주소로 붙을 수 없으므로, 같은 컨테이너 안에서 연결만 막았다 푼다.
+ *
+ * <p>HikariCP는 0.5초 안에 쓴 연결을 살아 있는지 검사하지 않고 내준다. 장애와 복구를 몇 밀리초 안에 끝내면
+ * 끊긴 연결이 검사 없이 나가 복구 직후 저장이 실패할 수 있으므로, 실제 장애처럼 장애 상태를 그보다 길게 두고,
+ * 복구 뒤에는 한 번의 시도가 아니라 정해진 시간 안에 저장이 되살아나는지를 본다.
  * 다른 테스트와 컨테이너를 공유하지 않도록 이 클래스만의 컨테이너를 쓴다.
  */
 @DataJpaTest
@@ -44,6 +50,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Testcontainers
 @Tag("integration")
 class BurstHistoryRecoveryIT {
+
+	/** HikariCP가 검사 없이 연결을 내주는 0.5초보다 길게 둔다. */
+	private static final Duration OUTAGE = Duration.ofSeconds(1);
+
+	private static final Duration RECOVERY_LIMIT = Duration.ofSeconds(10);
 
 	@Container
 	@ServiceConnection
@@ -75,11 +86,16 @@ class BurstHistoryRecoveryIT {
 		sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '"
 				+ POSTGRES.getDatabaseName() + "' AND pid <> pg_backend_pid()");
 
+		Thread.sleep(OUTAGE.toMillis());
+
 		assertFalse(outbox.saveDetected(detected(), task()), "장애 중에는 저장을 포기해야 합니다.");
 
 		sql("ALTER DATABASE " + POSTGRES.getDatabaseName() + " ALLOW_CONNECTIONS true");
 
-		assertTrue(outbox.saveDetected(detected(), task()), "DB가 돌아오면 다음 저장부터 되살아나야 합니다.");
+		Awaitility.await("DB가 돌아오면 앱을 다시 시작하지 않아도 저장이 되살아나야 합니다")
+				.atMost(RECOVERY_LIMIT)
+				.pollInterval(Duration.ofMillis(200))
+				.until(() -> outbox.saveDetected(detected(), task()));
 		assertEquals(2, historyRepository.count());
 	}
 

@@ -236,12 +236,11 @@ class EditBurstDetectionServiceTest {
 
 	@Test
 	void countsBotAndHumanEdits() {
-		String url = "https://ko.wikipedia.org/wiki/손흥민";
 		for (int i = 0; i < 2; i++) {
 			service.detect(edit("kowiki", "손흥민", "편집봇", true, "bot-" + i));
 		}
 		for (int i = 0; i < 8; i++) {
-			service.detect(edit("kowiki", "손흥민", i % 2 == 0 ? "축구팬" : "야구팬", false, "human-" + i, url));
+			service.detect(edit("kowiki", "손흥민", i % 2 == 0 ? "축구팬" : "야구팬", false, "human-" + i));
 		}
 
 		assertEquals(1, notifications.messages.size());
@@ -249,7 +248,6 @@ class EditBurstDetectionServiceTest {
 		assertTrue(message.startsWith("[ℹ️ 위키 속보]"));
 		assertTrue(message.contains("최근 10분 편집=5회 (사람 3회, 봇 2회, 고유 편집자 2명)"));
 		assertTrue(message.contains("마지막 편집자=축구팬"));
-		assertTrue(message.contains("링크=" + url));
 	}
 
 	@Test
@@ -364,27 +362,14 @@ class EditBurstDetectionServiceTest {
 	}
 
 	private static ArticleEdit edit(String wiki, String title, String user, boolean bot, String eventId) {
-		return edit(wiki, title, user, bot, eventId, "https://example.org/wiki/" + title);
-	}
-
-	private static ArticleEdit edit(
-			String wiki,
-			String title,
-			String user,
-			boolean bot,
-			String eventId,
-			String url) {
 		return new ArticleEdit(
 				eventId,
 				wiki,
 				title,
 				user,
 				bot,
-				Instant.now(),
-				"요약",
 				0,
 				"edit",
-				url,
 				null);
 	}
 

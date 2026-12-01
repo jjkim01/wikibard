@@ -2,7 +2,6 @@ package com.tony.wikibard.adapter.inbound.web;
 
 import com.tony.wikibard.adapter.shared.SoundscapeSseBroadcaster;
 import com.tony.wikibard.core.port.in.BurstSummaryUseCase;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -29,13 +28,11 @@ public class SoundscapeController {
 	}
 
 	/**
-	 * 실시간 편집 스트림. 동시 연결이 상한에 닿으면 503으로 거절한다.
+	 * 실시간 편집 스트림.
 	 */
 	@GetMapping(path = "/api/stream/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-	public ResponseEntity<SseEmitter> stream() {
-		return soundscapeSseBroadcaster.subscribe()
-				.map(ResponseEntity::ok)
-				.orElseGet(() -> ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).build());
+	public SseEmitter stream() {
+		return soundscapeSseBroadcaster.subscribe();
 	}
 
 	/**
@@ -43,16 +40,14 @@ public class SoundscapeController {
 	 * 요청 본문에 다른 값(wiki, title 등)이 있어도 쓰지 않는다.
 	 */
 	@PostMapping("/api/stream/burst/retry")
-	public ResponseEntity<Void> retry(@RequestBody BurstRetryRequest request, HttpServletRequest http) {
+	public ResponseEntity<Void> retry(@RequestBody BurstRetryRequest request) {
 		if (request == null || request.burstId() == null) {
 			return ResponseEntity.badRequest().build();
 		}
-		// 요청자는 연결한 쪽의 IP로 센다. X-Forwarded-For 같은 헤더는 클라이언트가 마음대로 바꿀 수 있어 쓰지 않는다
-		return switch (burstSummaryUseCase.retry(request.burstId(), http.getRemoteAddr())) {
+		return switch (burstSummaryUseCase.retry(request.burstId())) {
 			case QUEUED -> ResponseEntity.accepted().build();
 			case NOT_FOUND -> ResponseEntity.notFound().build();
 			case NOT_RETRYABLE -> ResponseEntity.status(HttpStatus.CONFLICT).build();
-			case RATE_LIMITED -> ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
 		};
 	}
 

@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,11 +37,8 @@ class WikimediaEditKafkaListenerTest {
 				"Talk:Wikibard",
 				"editor",
 				false,
-				Instant.parse("2026-11-14T00:00:00Z"),
-				"요약",
 				1,
 				"edit",
-				"https://example.org/wiki/Talk:Wikibard",
 				null);
 
 		consumer.consume(json.writeValueAsString(talk));
@@ -61,11 +57,8 @@ class WikimediaEditKafkaListenerTest {
 				"Wikibard",
 				"editor",
 				false,
-				Instant.parse("2026-11-14T00:00:00Z"),
-				"요약",
 				0,
 				"edit",
-				"https://en.wikipedia.org/wiki/Wikibard",
 				null);
 
 		consumer.consume(json.writeValueAsString(article));

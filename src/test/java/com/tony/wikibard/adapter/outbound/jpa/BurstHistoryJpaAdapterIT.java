@@ -75,7 +75,7 @@ class BurstHistoryJpaAdapterIT {
 		adapter.recordProcessing(id);
 		adapter.recordProcessing(id);
 
-		BurstHistory stored = adapter.findRecent(1).get(0);
+		BurstHistory stored = StoredHistories.recent(repository, 1).get(0);
 		assertEquals(SummaryStatus.PROCESSING, stored.summaryStatus());
 		assertEquals(2, stored.summaryAttempts());
 	}
@@ -88,7 +88,7 @@ class BurstHistoryJpaAdapterIT {
 
 		adapter.recordSummary(id, SummaryOutcome.AI, "원인\n전말", 1200L, done);
 
-		BurstHistory stored = adapter.findRecent(1).get(0);
+		BurstHistory stored = StoredHistories.recent(repository, 1).get(0);
 		assertEquals(SummaryStatus.COMPLETED, stored.summaryStatus());
 		assertEquals(SummaryOutcome.AI, stored.summaryOutcome());
 		assertEquals("원인\n전말", stored.summary());
@@ -103,7 +103,7 @@ class BurstHistoryJpaAdapterIT {
 
 		adapter.recordSummary(id, SummaryOutcome.STATS_EXHAUSTED, "최근 10분 3회", 0L, T0.plusSeconds(5));
 
-		BurstHistory stored = adapter.findRecent(1).get(0);
+		BurstHistory stored = StoredHistories.recent(repository, 1).get(0);
 		assertEquals(SummaryStatus.FALLBACK, stored.summaryStatus());
 		assertEquals(SummaryOutcome.STATS_EXHAUSTED, stored.summaryOutcome());
 	}
@@ -114,10 +114,10 @@ class BurstHistoryJpaAdapterIT {
 		seed(detected(id, "Wikibard", T0));
 
 		adapter.recordSummary(id, SummaryOutcome.AI, "요약", 10L, T0.plusSeconds(1));
-		BurstHistory first = adapter.findRecent(1).get(0);
+		BurstHistory first = StoredHistories.recent(repository, 1).get(0);
 		adapter.recordSummary(id, SummaryOutcome.AI, "요약", 10L, T0.plusSeconds(1));
 
-		assertEquals(first, adapter.findRecent(1).get(0));
+		assertEquals(first, StoredHistories.recent(repository, 1).get(0));
 	}
 
 	@Test
@@ -126,7 +126,7 @@ class BurstHistoryJpaAdapterIT {
 		seed(detected(UUID.randomUUID(), "Newest", T0.plus(2, ChronoUnit.MINUTES)));
 		seed(detected(UUID.randomUUID(), "Middle", T0.plus(1, ChronoUnit.MINUTES)));
 
-		List<String> titles = adapter.findRecent(2).stream().map(BurstHistory::title).toList();
+		List<String> titles = StoredHistories.recent(repository, 2).stream().map(BurstHistory::title).toList();
 
 		assertEquals(List.of("Newest", "Middle"), titles);
 	}
@@ -138,7 +138,7 @@ class BurstHistoryJpaAdapterIT {
 		adapter.recordProcessing(missing);
 		adapter.recordSummary(missing, SummaryOutcome.AI, "요약", 10L, T0);
 
-		assertEquals(0, adapter.findRecent(10).size());
+		assertEquals(0, StoredHistories.recent(repository, 10).size());
 		assertEquals(0d, failures(WikibardMeters.RECORD_PROCESSING));
 		assertEquals(0d, failures(WikibardMeters.RECORD_SUMMARY));
 	}

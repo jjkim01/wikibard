@@ -17,7 +17,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
-import org.springframework.util.StopWatch;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -29,7 +28,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -99,45 +97,41 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 
 	@Override
 	public ArticleSummaryResult summarize(String wiki, String title, long editCount) {
-		String traceId = UUID.randomUUID().toString().substring(0, 8);
-		StopWatch watch = new StopWatch(traceId);
+		if (apiKey.isBlank() || chatClient == null) {
+			return new ArticleSummaryResult("", 0L);
+		}
+		long started = System.nanoTime();
+		RevisionWindow window = null;
 		try {
-			if (apiKey.isBlank() || chatClient == null) {
-				return new ArticleSummaryResult("", 0L);
-			}
-			RevisionWindow window = null;
-			try {
-				window = fetchWindow(wiki, title, editCount, watch);
-			}
-			catch (RuntimeException ex) {
-				stop(watch);
-				log.warn("위키 재료를 모으지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
-			}
-			List<String> comments = window == null ? List.of() : window.comments();
-			String diff = window == null ? "" : window.diffText();
-			if (comments.isEmpty() && diff.isBlank()) {
-				tick(watch, "llm_inference");
-				return new ArticleSummaryResult("", watch.getTotalTimeMillis());
-			}
-			watch.start("llm_inference");
-			try {
-				String content = chatClient.prompt(new Prompt(List.of(
-						new SystemMessage(SYSTEM_PROMPT),
-						new UserMessage(userPrompt(wiki, title, editCount, comments, diff)))))
-						.call()
-						.content();
-				watch.stop();
-				return new ArticleSummaryResult(guarded(wiki, title, twoLines(content), comments), watch.getTotalTimeMillis());
-			}
-			catch (RuntimeException ex) {
-				stop(watch);
-				log.warn("속보 요약을 만들지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
-				throw new SummaryUnavailableException(ex);
-			}
+			window = fetchWindow(wiki, title, editCount);
 		}
-		finally {
-			logPerf(traceId, wiki, title, watch);
+		catch (RuntimeException ex) {
+			log.warn("위키 재료를 모으지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
 		}
+		List<String> comments = window == null ? List.of() : window.comments();
+		String diff = window == null ? "" : window.diffText();
+		if (comments.isEmpty() && diff.isBlank()) {
+			return new ArticleSummaryResult("", elapsedMillis(started));
+		}
+		String content;
+		try {
+			content = chatClient.prompt(new Prompt(List.of(
+					new SystemMessage(SYSTEM_PROMPT),
+					new UserMessage(userPrompt(wiki, title, editCount, comments, diff)))))
+					.call()
+					.content();
+		}
+		catch (RuntimeException ex) {
+			log.warn("속보 요약을 만들지 못했습니다. wiki={} title={} cause={}", wiki, title, ex.toString());
+			throw new SummaryUnavailableException(ex);
+		}
+		long elapsed = elapsedMillis(started);
+		log.info("[SUMMARY] wiki={} title={} elapsed={}ms", wiki, title, elapsed);
+		return new ArticleSummaryResult(guarded(wiki, title, twoLines(content), comments), elapsed);
+	}
+
+	private static long elapsedMillis(long startedNanos) {
+		return (System.nanoTime() - startedNanos) / 1_000_000L;
 	}
 
 	private String guarded(String wiki, String title, String summary, List<String> comments) {
@@ -173,101 +167,35 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 	}
 
 	RevisionWindow fetchWindow(String wiki, String title, long editCount) {
-		return fetchWindow(wiki, title, editCount, null);
-	}
-
-	RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
 		String host = hostOf(wiki);
 		if (host == null || title == null || title.isBlank()) {
-			tick(watch, "fetch_revisions");
-			tick(watch, "fetch_diff");
 			return null;
 		}
-		return fetchFrom("https://" + host, title, revisionLimit(editCount), watch);
+		return fetchFrom("https://" + host, title, revisionLimit(editCount));
 	}
 
 	RevisionWindow fetchFrom(String origin, String title, int limit) {
-		return fetchFrom(origin, title, limit, null);
-	}
-
-	private RevisionWindow fetchFrom(String origin, String title, int limit, StopWatch watch) {
-		start(watch, "fetch_revisions");
-		JsonNode revisions;
-		try {
-			revisions = get(apiUri(origin, UriComponentsBuilder.newInstance()
-					.queryParam("action", "query")
-					.queryParam("prop", "revisions")
-					.queryParam("titles", title)
-					.queryParam("rvlimit", limit)
-					.queryParam("rvprop", "ids|comment")
-					.queryParam("rvdir", "older")
-					.queryParam("format", "json")
-					.queryParam("formatversion", "2")));
-		}
-		finally {
-			stop(watch);
-		}
+		JsonNode revisions = get(apiUri(origin, UriComponentsBuilder.newInstance()
+				.queryParam("action", "query")
+				.queryParam("prop", "revisions")
+				.queryParam("titles", title)
+				.queryParam("rvlimit", limit)
+				.queryParam("rvprop", "ids|comment")
+				.queryParam("rvdir", "older")
+				.queryParam("format", "json")
+				.queryParam("formatversion", "2")));
 		RevisionWindow ids = parseRevisions(revisions);
-		start(watch, "fetch_diff");
-		try {
-			if (ids == null || ids.baseRevId() <= 0 || ids.latestRevId() <= 0 || ids.baseRevId() == ids.latestRevId()) {
-				return ids;
-			}
-			JsonNode compare = get(apiUri(origin, UriComponentsBuilder.newInstance()
-					.queryParam("action", "compare")
-					.queryParam("fromrev", ids.baseRevId())
-					.queryParam("torev", ids.latestRevId())
-					.queryParam("format", "json")
-					.queryParam("formatversion", "2")));
-			String diff = plainAddedLines(compareText(compare));
-			return new RevisionWindow(ids.latestRevId(), ids.baseRevId(), ids.comments(), diff);
+		if (ids == null || ids.baseRevId() <= 0 || ids.latestRevId() <= 0 || ids.baseRevId() == ids.latestRevId()) {
+			return ids;
 		}
-		finally {
-			stop(watch);
-		}
-	}
-
-	private void logPerf(String traceId, String wiki, String title, StopWatch watch) {
-		stop(watch);
-		long revisions = taskMillis(watch, "fetch_revisions");
-		long diff = taskMillis(watch, "fetch_diff");
-		long llm = taskMillis(watch, "llm_inference");
-		long total = watch.getTotalTimeMillis();
-		if (total >= 5_000L) {
-			log.warn("[BURST-PERF] id={} wiki={} title={} total={}ms [revisions={}ms, diff={}ms, llm={}ms]",
-					traceId, wiki, title, total, revisions, diff, llm);
-		}
-		else {
-			log.info("[BURST-PERF] id={} wiki={} title={} total={}ms [revisions={}ms, diff={}ms, llm={}ms]",
-					traceId, wiki, title, total, revisions, diff, llm);
-		}
-	}
-
-	private static long taskMillis(StopWatch watch, String name) {
-		long elapsed = 0L;
-		for (StopWatch.TaskInfo task : watch.getTaskInfo()) {
-			if (name.equals(task.getTaskName())) {
-				elapsed += task.getTimeMillis();
-			}
-		}
-		return elapsed;
-	}
-
-	private static void tick(StopWatch watch, String name) {
-		start(watch, name);
-		stop(watch);
-	}
-
-	private static void start(StopWatch watch, String name) {
-		if (watch != null && !watch.isRunning()) {
-			watch.start(name);
-		}
-	}
-
-	private static void stop(StopWatch watch) {
-		if (watch != null && watch.isRunning()) {
-			watch.stop();
-		}
+		JsonNode compare = get(apiUri(origin, UriComponentsBuilder.newInstance()
+				.queryParam("action", "compare")
+				.queryParam("fromrev", ids.baseRevId())
+				.queryParam("torev", ids.latestRevId())
+				.queryParam("format", "json")
+				.queryParam("formatversion", "2")));
+		String diff = plainAddedLines(compareText(compare));
+		return new RevisionWindow(ids.latestRevId(), ids.baseRevId(), ids.comments(), diff);
 	}
 
 	private JsonNode get(URI uri) {

@@ -35,7 +35,7 @@ class SoundscapeSseBroadcasterTest {
 
 	@Test
 	void aClientThatStopsReadingDoesNotBlockBroadcasting() {
-		broadcaster = broadcaster(() -> new RecordingEmitter(neverReleased), 10, 8, NO_HEARTBEAT);
+		broadcaster = broadcaster(() -> new RecordingEmitter(neverReleased), 8, NO_HEARTBEAT);
 		broadcaster.subscribe();
 
 		assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
@@ -54,7 +54,7 @@ class SoundscapeSseBroadcasterTest {
 			RecordingEmitter emitter = created.isEmpty() ? new RecordingEmitter(neverReleased) : new RecordingEmitter(null);
 			created.add(emitter);
 			return emitter;
-		}, 10, 64, NO_HEARTBEAT);
+		}, 64, NO_HEARTBEAT);
 		broadcaster.subscribe();
 		broadcaster.subscribe();
 		RecordingEmitter healthy = created.get(1);
@@ -72,18 +72,8 @@ class SoundscapeSseBroadcasterTest {
 	}
 
 	@Test
-	void refusesNewConnectionsOverTheLimit() {
-		broadcaster = broadcaster(() -> new RecordingEmitter(null), 2, 8, NO_HEARTBEAT);
-
-		assertTrue(broadcaster.subscribe().isPresent());
-		assertTrue(broadcaster.subscribe().isPresent());
-		assertTrue(broadcaster.subscribe().isEmpty());
-		assertEquals(2, broadcaster.clientCount());
-	}
-
-	@Test
 	void dropsAClientWhoseSendFails() throws Exception {
-		broadcaster = broadcaster(FailingEmitter::new, 10, 8, NO_HEARTBEAT);
+		broadcaster = broadcaster(FailingEmitter::new, 8, NO_HEARTBEAT);
 		broadcaster.subscribe();
 
 		broadcaster.broadcastStatus("enwiki", "Wikibard", "PROCESSING");
@@ -94,14 +84,14 @@ class SoundscapeSseBroadcasterTest {
 	@Test
 	void sendsKeepAliveCommentsPeriodically() throws Exception {
 		RecordingEmitter emitter = new RecordingEmitter(null);
-		broadcaster = broadcaster(() -> emitter, 10, 8, Duration.ofMillis(20));
+		broadcaster = broadcaster(() -> emitter, 8, Duration.ofMillis(20));
 		broadcaster.subscribe();
 
 		awaitTrue(() -> emitter.sent.stream().anyMatch(text -> text.contains(":keepalive")));
 	}
 
-	private SoundscapeSseBroadcaster broadcaster(Supplier<SseEmitter> factory, int maxClients, int queueCapacity, Duration heartbeat) {
-		return new SoundscapeSseBroadcaster(JsonMapper.builder().build(), factory, maxClients, queueCapacity, heartbeat);
+	private SoundscapeSseBroadcaster broadcaster(Supplier<SseEmitter> factory, int queueCapacity, Duration heartbeat) {
+		return new SoundscapeSseBroadcaster(JsonMapper.builder().build(), factory, queueCapacity, heartbeat);
 	}
 
 	private static void awaitTrue(BooleanSupplier condition) throws InterruptedException {

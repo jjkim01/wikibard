@@ -48,11 +48,6 @@ public class RecordingBurstHistoryPort implements BurstHistoryPort {
 	}
 
 	@Override
-	public List<BurstHistory> findRecent(int limit) {
-		return List.of();
-	}
-
-	@Override
 	public Optional<BurstHistory> findById(UUID id) {
 		return Optional.ofNullable(stored.get(id));
 	}

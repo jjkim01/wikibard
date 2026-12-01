@@ -9,14 +9,12 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -55,13 +53,6 @@ public class BurstHistoryJpaAdapter implements BurstHistoryPort {
 	public void recordSummary(UUID id, SummaryOutcome outcome, String summary, long elapsedMs, Instant summarizedAt) {
 		write(WikibardMeters.RECORD_SUMMARY, id, () -> repository.markSummarized(
 				id, outcome.finalStatus(), outcome, summary, elapsedMs, summarizedAt));
-	}
-
-	@Override
-	public List<BurstHistory> findRecent(int limit) {
-		return repository.findAllByOrderByDetectedAtDesc(PageRequest.of(0, limit)).stream()
-				.map(BurstHistoryEntity::toDomain)
-				.toList();
 	}
 
 	@Override

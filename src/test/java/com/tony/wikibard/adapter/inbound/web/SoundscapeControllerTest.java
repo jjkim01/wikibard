@@ -59,19 +59,6 @@ class SoundscapeControllerTest {
 	}
 
 	@Test
-	void answersTooManyRequestsWhenTheRequesterIsRateLimited() throws Exception {
-		summaryUseCase.answerRetryWith(RetryOutcome.RATE_LIMITED);
-
-		mvc.perform(retry("{\"burstId\":\"" + BURST_ID + "\"}").with(request -> {
-					request.setRemoteAddr("203.0.113.7");
-					return request;
-				}))
-				.andExpect(status().isTooManyRequests());
-
-		assertEquals(List.of("203.0.113.7"), summaryUseCase.requesters());
-	}
-
-	@Test
 	void answersConflictWhenTheBurstCannotBeRetried() throws Exception {
 		summaryUseCase.answerRetryWith(RetryOutcome.NOT_RETRYABLE);
 

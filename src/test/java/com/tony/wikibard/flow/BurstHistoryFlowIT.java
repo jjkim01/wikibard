@@ -9,6 +9,7 @@ import com.tony.wikibard.core.port.out.ArticleSummaryPort;
 import com.tony.wikibard.core.port.out.ArticleSummaryResult;
 import com.tony.wikibard.core.port.out.BurstHistoryPort;
 import com.tony.wikibard.support.BurstHistoryAwait;
+import org.awaitility.Awaitility;
 import com.tony.wikibard.support.PostgresContainerConfiguration;
 import com.tony.wikibard.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.Tag;
@@ -16,10 +17,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-import java.time.Instant;
+import java.time.Duration;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +48,9 @@ class BurstHistoryFlowIT {
 	@Autowired
 	private BurstHistoryPort burstHistoryPort;
 
+	@Autowired
+	private JdbcTemplate jdbc;
+
 	@Test
 	void storesADetectedBurstAndCompletesItWhenTheSummaryArrives() {
 		String title = "Flow-" + UUID.randomUUID();
@@ -56,7 +61,10 @@ class BurstHistoryFlowIT {
 			detectEditBurstUseCase.detect(edit(title, i % 2 == 0 ? "editor-a" : "editor-b", "flow-" + title + i));
 		}
 
-		BurstHistory completed = BurstHistoryAwait.awaitTitle(burstHistoryPort, title, SummaryStatus.COMPLETED);
+		UUID burstId = Awaitility.await().atMost(Duration.ofSeconds(30)).until(
+				() -> jdbc.queryForList("SELECT id FROM burst_history WHERE title = ?", UUID.class, title),
+				ids -> !ids.isEmpty()).get(0);
+		BurstHistory completed = BurstHistoryAwait.awaitStatus(burstHistoryPort, burstId, SummaryStatus.COMPLETED);
 		assertEquals(SummaryStatus.COMPLETED, completed.summaryStatus());
 		assertEquals(SummaryOutcome.AI, completed.summaryOutcome());
 		assertEquals("원인\n전말", completed.summary());
@@ -69,8 +77,7 @@ class BurstHistoryFlowIT {
 
 	private static ArticleEdit edit(String title, String user, String eventId) {
 		return new ArticleEdit(
-				eventId, "enwiki", title, user, false, Instant.now(), "요약", 0, "edit",
-				"https://en.wikipedia.org/wiki/" + title,
+				eventId, "enwiki", title, user, false, 0, "edit",
 				null);
 	}
 

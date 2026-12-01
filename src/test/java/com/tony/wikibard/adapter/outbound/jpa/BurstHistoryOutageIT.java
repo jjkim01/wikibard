@@ -67,12 +67,15 @@ class BurstHistoryOutageIT {
 	private BurstTaskOutboxJpaAdapter outbox;
 
 	@Autowired
+	private BurstHistoryJpaRepository historyRepository;
+
+	@Autowired
 	private MeterRegistry registry;
 
 	@Test
 	void failsFastAndSwallowsTheWritesWhileTheDatabaseIsDown() {
 		outbox.saveDetected(detected(), task());
-		assertEquals(1, adapter.findRecent(10).size());
+		assertEquals(1, StoredHistories.recent(historyRepository, 10).size());
 
 		POSTGRES.stop();
 

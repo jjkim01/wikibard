@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.util.StopWatch;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import tools.jackson.databind.json.JsonMapper;
@@ -156,7 +155,7 @@ class SpringAiSummaryAdapterTest {
 		when(chatClient.prompt(any(Prompt.class)).call().content()).thenThrow(timeout);
 		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build()) {
 			@Override
-			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+			RevisionWindow fetchWindow(String wiki, String title, long editCount) {
 				return new RevisionWindow(30L, 5L, List.of("주석"), "본문");
 			}
 		};
@@ -173,7 +172,7 @@ class SpringAiSummaryAdapterTest {
 		when(chatClient.prompt(any(Prompt.class)).call().content()).thenReturn("원인\n전말\n셋째");
 		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build()) {
 			@Override
-			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+			RevisionWindow fetchWindow(String wiki, String title, long editCount) {
 				return new RevisionWindow(30L, 5L, List.of("주석"), "본문");
 			}
 		};
@@ -201,7 +200,7 @@ class SpringAiSummaryAdapterTest {
 		ChatClient chatClient = mock(ChatClient.class);
 		SpringAiSummaryAdapter adapter = new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build()) {
 			@Override
-			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+			RevisionWindow fetchWindow(String wiki, String title, long editCount) {
 				throw new IllegalStateException("parse failed");
 			}
 		};
@@ -284,7 +283,7 @@ class SpringAiSummaryAdapterTest {
 	private static SpringAiSummaryAdapter adapterWith(ChatClient chatClient, SimpleMeterRegistry registry, List<String> comments) {
 		return new SpringAiSummaryAdapter(chatClient, "test-key", WebClient.builder().build(), registry) {
 			@Override
-			RevisionWindow fetchWindow(String wiki, String title, long editCount, StopWatch watch) {
+			RevisionWindow fetchWindow(String wiki, String title, long editCount) {
 				return new RevisionWindow(30L, 5L, comments, "본문");
 			}
 		};

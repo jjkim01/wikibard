@@ -10,7 +10,6 @@ import com.tony.wikibard.core.port.out.BurstNotificationPort;
 import com.tony.wikibard.core.port.out.SummaryUnavailableException;
 import com.tony.wikibard.core.service.BurstSummaryService;
 import com.tony.wikibard.support.InMemoryBurstTaskOutboxAdapter;
-import com.tony.wikibard.support.InMemoryRateLimitAdapter;
 import com.tony.wikibard.support.RecordingBurstHistoryPort;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.Counter;
@@ -186,7 +185,7 @@ class BurstSummaryKafkaListenerTest {
 		registry = new SimpleMeterRegistry();
 		BurstSummaryUseCase useCase = new BurstSummaryService(
 				summaries, notifications, new InMemoryBurstTaskOutboxAdapter(),
-				new RecordingBurstHistoryPort(), new InMemoryRateLimitAdapter(), Clock.systemUTC());
+				new RecordingBurstHistoryPort(), Clock.systemUTC());
 		return new BurstSummaryKafkaListener(json, useCase, Clock.systemUTC(), registry);
 	}
 

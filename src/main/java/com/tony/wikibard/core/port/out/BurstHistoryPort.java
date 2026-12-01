@@ -4,7 +4,6 @@ import com.tony.wikibard.core.model.BurstHistory;
 import com.tony.wikibard.core.model.SummaryOutcome;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -25,11 +24,6 @@ public interface BurstHistoryPort {
 	 * 요약 결과를 확정한다. 같은 호출을 반복해도 결과는 같다.
 	 */
 	void recordSummary(UUID id, SummaryOutcome outcome, String summary, long elapsedMs, Instant summarizedAt);
-
-	/**
-	 * 감지 시각이 늦은 순으로 최대 limit건을 돌려준다.
-	 */
-	List<BurstHistory> findRecent(int limit);
 
 	/**
 	 * 식별자로 이력 한 건을 찾는다.

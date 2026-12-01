@@ -96,8 +96,8 @@ public final class EditBurstDetectionService implements DetectEditBurstUseCase {
 		}
 
 		String stats = BurstStats.format(count, userCount, uniqueUsers);
-		String message = "[ℹ️ 위키 속보] 문서=%s, 위키=%s, 최근 10분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s, 링크=%s"
-				.formatted(event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, event.user(), event.url());
+		String message = "[ℹ️ 위키 속보] 문서=%s, 위키=%s, 최근 10분 편집=%d회 (사람 %d회, 봇 %d회, 고유 편집자 %d명), 마지막 편집자=%s"
+				.formatted(event.title(), event.wiki(), count, userCount, botCount, uniqueUsers, event.user());
 		long triggeredAt = clock.millis();
 		UUID burstId = UUID.randomUUID();
 		boolean queued = burstTaskOutboxPort.saveDetected(

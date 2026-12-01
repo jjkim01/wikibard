@@ -58,6 +58,9 @@ class BurstTaskOutboxJpaAdapterIT {
 	private BurstHistoryJpaAdapter history;
 
 	@Autowired
+	private BurstHistoryJpaRepository historyRepository;
+
+	@Autowired
 	private MeterRegistry registry;
 
 	@Autowired
@@ -76,7 +79,7 @@ class BurstTaskOutboxJpaAdapterIT {
 		boolean saved = adapter.saveDetected(detected(id, "Wikibard"), task("Wikibard", id));
 
 		assertTrue(saved);
-		assertEquals(List.of(detected(id, "Wikibard")), history.findRecent(10));
+		assertEquals(List.of(detected(id, "Wikibard")), StoredHistories.recent(historyRepository, 10));
 		List<PendingBurstTask> pending = adapter.findPending(10);
 		assertEquals(1, pending.size());
 		assertEquals(task("Wikibard", id), pending.get(0).task());
@@ -92,7 +95,7 @@ class BurstTaskOutboxJpaAdapterIT {
 
 		assertFalse(saved);
 		assertEquals(0, adapter.findPending(10).size());
-		assertEquals(1, history.findRecent(10).size());
+		assertEquals(1, StoredHistories.recent(historyRepository, 10).size());
 		assertEquals(1d, failures(WikibardMeters.RECORD_DETECTED));
 		assertEquals(1d, registry.counter(WikibardMeters.SUMMARY_OUTCOME, WikibardMeters.TAG_RESULT, WikibardMeters.STATS_PUBLISH_FAILED).count());
 	}
@@ -102,7 +105,7 @@ class BurstTaskOutboxJpaAdapterIT {
 		boolean saved = adapter.save(new BurstTask("enwiki", "Retry", 3L, null, 1_700_000_000_000L, null));
 
 		assertTrue(saved);
-		assertEquals(0, history.findRecent(10).size());
+		assertEquals(0, StoredHistories.recent(historyRepository, 10).size());
 		BurstTask stored = adapter.findPending(10).get(0).task();
 		assertNull(stored.burstId());
 		assertNull(stored.stats());

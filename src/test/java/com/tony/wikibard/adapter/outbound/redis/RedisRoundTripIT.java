@@ -117,7 +117,7 @@ class RedisRoundTripIT {
 	}
 
 	private static ArticleEdit edit(String title, String user, boolean bot, String eventId) {
-		return new ArticleEdit(eventId, "enwiki", title, user, bot, Instant.parse("2026-11-14T00:00:00Z"), "요약", 0, "edit", "https://en.wikipedia.org/wiki/" + title, null);
+		return new ArticleEdit(eventId, "enwiki", title, user, bot, 0, "edit", null);
 	}
 
 }

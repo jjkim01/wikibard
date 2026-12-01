@@ -19,6 +19,8 @@ public final class WikibardMeters {
 
 	public static final String SUMMARY_QUEUE_WAIT = "wikibard.summary.queue.wait";
 
+	public static final String SUMMARY_REJECTED = "wikibard.summary.rejected";
+
 	public static final String KAFKA_DELIVERY_FAILURES = "wikibard.kafka.delivery.failures";
 
 	public static final String KAFKA_DLT = "wikibard.kafka.dlt";
@@ -42,6 +44,8 @@ public final class WikibardMeters {
 	public static final String TAG_TOPIC = "topic";
 
 	public static final String TAG_OPERATION = "operation";
+
+	public static final String TAG_REASON = "reason";
 
 	public static final String AI = SummaryOutcome.AI.value();
 
@@ -71,7 +75,22 @@ public final class WikibardMeters {
 
 	public static final String RECORD_RETRY = "record_retry";
 
+	public static final String REJECT_URL = "url";
+
+	public static final String REJECT_REFUSAL = "refusal";
+
+	public static final String REJECT_ROLE_LEAK = "role_leak";
+
+	public static final String REJECT_NOT_KOREAN = "not_korean";
+
+	public static final String REJECT_TOO_LONG = "too_long";
+
+	public static final String REJECT_ECHO = "echo";
+
 	private static final List<String> OUTCOMES = List.of(AI, STATS_EMPTY, STATS_EXHAUSTED, STATS_PUBLISH_FAILED);
+
+	private static final List<String> REJECT_REASONS = List.of(REJECT_URL, REJECT_REFUSAL, REJECT_ROLE_LEAK,
+			REJECT_NOT_KOREAN, REJECT_TOO_LONG, REJECT_ECHO);
 
 	private static final List<String> INGEST_RESULTS = List.of(PUBLISHED, FILTERED, PARSE_FAILED);
 
@@ -85,6 +104,9 @@ public final class WikibardMeters {
 	public static void register(MeterRegistry registry, List<String> topics) {
 		for (String result : OUTCOMES) {
 			Counter.builder(SUMMARY_OUTCOME).tag(TAG_RESULT, result).register(registry);
+		}
+		for (String reason : REJECT_REASONS) {
+			Counter.builder(SUMMARY_REJECTED).tag(TAG_REASON, reason).register(registry);
 		}
 		Timer.builder(SUMMARY_DURATION).register(registry);
 		Timer.builder(SUMMARY_QUEUE_WAIT).register(registry);
@@ -112,6 +134,13 @@ public final class WikibardMeters {
 			return;
 		}
 		registry.counter(SUMMARY_OUTCOME, TAG_RESULT, result).increment();
+	}
+
+	public static void summaryRejected(MeterRegistry registry, String reason) {
+		if (!REJECT_REASONS.contains(reason)) {
+			return;
+		}
+		registry.counter(SUMMARY_REJECTED, TAG_REASON, reason).increment();
 	}
 
 	public static void recordSummaryDuration(MeterRegistry registry, long elapsedMs) {

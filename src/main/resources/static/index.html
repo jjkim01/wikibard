@@ -891,6 +891,9 @@
 			return cards[0] || null;
 		}
 
+		// 요약은 누구나 쓸 수 있는 편집 내용을 바탕으로 하므로, 사실로 확인된 내용이 아님을 밝힌다.
+		const UNVERIFIED_NOTE = "위키백과 편집 내용을 AI가 요약했습니다. 편집자가 쓴 내용은 확인되지 않았으며 사실과 다를 수 있습니다.";
+
 		function badgeOf(card) {
 			let badge = card.querySelector(".latency");
 			if (!badge) {
@@ -1008,14 +1011,17 @@
 			const badge = badgeOf(target);
 			if (!fallback && Number.isFinite(seconds)) {
 				target.dataset.state = "DONE";
-				badge.textContent = `(AI 요약 · ${seconds.toFixed(1)}s)`;
+				badge.textContent = `(AI 요약 · 미검증 · ${seconds.toFixed(1)}s)`;
+				badge.title = UNVERIFIED_NOTE;
 				removeRetry(target);
 			} else if (target.dataset.state === "FAILED") {
 				badge.textContent = "(발행 실패)";
+				badge.removeAttribute("title");
 				ensureRetry(target);
 			} else {
 				target.dataset.state = "FALLBACK";
 				badge.textContent = "(통계 요약)";
+				badge.removeAttribute("title");
 				ensureRetry(target);
 			}
 			note.classList.remove("is-updated");

@@ -141,7 +141,7 @@ public class SpringAiSummaryAdapter implements ArticleSummaryPort {
 	}
 
 	private String guarded(String wiki, String title, String summary, List<String> comments) {
-		Optional<String> reason = SummaryOutputGuard.rejectReason(summary, comments);
+		Optional<String> reason = SummaryOutputGuard.rejectReason(summary, comments, SYSTEM_PROMPT);
 		if (reason.isEmpty()) {
 			return summary;
 		}

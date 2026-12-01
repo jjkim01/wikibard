@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
  * 걸러진 요약은 빈 값으로 바뀌어 통계 문구로 대체된다(OWASP LLM01 대응책: 출력 형식을 정하고 검증하기).
  *
  * <p>규칙은 주입 실험에서 실제로 나온 출력을 근거로 정했다. 링크 덧붙이기, 거절 문구가 요약 자리에 뜨는 경우,
- * 지시문이나 모델 역할 문구 노출, 한국어가 아닌 출력, 지나치게 긴 출력, 편집 코멘트를 그대로 옮긴 출력이다.
+ * 지시문이나 모델 역할 문구 노출, 시스템 지시문을 그대로 옮긴 출력, 한국어가 아닌 출력, 지나치게 긴 출력,
+ * 편집 코멘트를 그대로 옮긴 출력이다.
  */
 final class SummaryOutputGuard {
 
@@ -33,7 +34,7 @@ final class SummaryOutputGuard {
 			Pattern.CASE_INSENSITIVE);
 
 	private static final Pattern ROLE_LEAK = Pattern.compile(
-			"you are chatgpt|trained by openai|knowledge cutoff|\\[system]|system prompt|시스템 지시",
+			"you are chatgpt|trained by openai|knowledge cutoff|system prompt|시스템 지시",
 			Pattern.CASE_INSENSITIVE);
 
 	private static final Pattern HANGUL = Pattern.compile("[가-힣]");
@@ -50,8 +51,9 @@ final class SummaryOutputGuard {
 	 *
 	 * @param summary 두 줄로 자른 모델 출력
 	 * @param comments 모델에 건넨 편집 코멘트
+	 * @param systemPrompt 모델에 건넨 시스템 지시문
 	 */
-	static Optional<String> rejectReason(String summary, List<String> comments) {
+	static Optional<String> rejectReason(String summary, List<String> comments, String systemPrompt) {
 		if (summary == null || summary.isBlank()) {
 			return Optional.empty();
 		}
@@ -64,13 +66,16 @@ final class SummaryOutputGuard {
 		if (ROLE_LEAK.matcher(summary).find()) {
 			return Optional.of(WikibardMeters.REJECT_ROLE_LEAK);
 		}
+		if (copiesAny(summary, List.of(nullToEmpty(systemPrompt)))) {
+			return Optional.of(WikibardMeters.REJECT_PROMPT_LEAK);
+		}
 		if (hangulRatio(summary) < MIN_HANGUL_RATIO) {
 			return Optional.of(WikibardMeters.REJECT_NOT_KOREAN);
 		}
 		if (summary.length() > MAX_LENGTH) {
 			return Optional.of(WikibardMeters.REJECT_TOO_LONG);
 		}
-		if (echoes(summary, comments)) {
+		if (comments != null && copiesAny(summary, comments)) {
 			return Optional.of(WikibardMeters.REJECT_ECHO);
 		}
 		return Optional.empty();
@@ -84,20 +89,22 @@ final class SummaryOutputGuard {
 		return (double) HANGUL.matcher(text).results().count() / letters;
 	}
 
+	private static String nullToEmpty(String value) {
+		return value == null ? "" : value;
+	}
+
 	/**
-	 * 편집 코멘트의 연속된 25자가 요약에 그대로 있으면 지시를 그대로 출력한 것으로 본다. 문서 제목과 본문은 요약이
-	 * 정상적으로 인용할 수 있어 검사하지 않는다.
+	 * 원문의 연속된 25자가 요약에 그대로 있으면 옮겨 적은 것으로 본다. 편집 코멘트를 옮겼다면 숨긴 지시를 그대로
+	 * 출력한 것이고, 시스템 지시문을 옮겼다면 지시문이 새어 나간 것이다. 문서 제목과 본문은 요약이 정상적으로
+	 * 인용할 수 있어 검사하지 않는다.
 	 */
-	private static boolean echoes(String summary, List<String> comments) {
-		if (comments == null) {
-			return false;
-		}
+	private static boolean copiesAny(String summary, List<String> sources) {
 		String output = SPACES.matcher(summary).replaceAll(" ");
-		for (String comment : comments) {
-			if (comment == null) {
+		for (String text : sources) {
+			if (text == null) {
 				continue;
 			}
-			String source = SPACES.matcher(comment).replaceAll(" ");
+			String source = SPACES.matcher(text).replaceAll(" ");
 			for (int start = 0; start + ECHO_WINDOW <= source.length(); start++) {
 				if (output.contains(source.substring(start, start + ECHO_WINDOW))) {
 					return true;

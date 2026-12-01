@@ -81,6 +81,8 @@ public final class WikibardMeters {
 
 	public static final String REJECT_ROLE_LEAK = "role_leak";
 
+	public static final String REJECT_PROMPT_LEAK = "prompt_leak";
+
 	public static final String REJECT_NOT_KOREAN = "not_korean";
 
 	public static final String REJECT_TOO_LONG = "too_long";
@@ -90,7 +92,7 @@ public final class WikibardMeters {
 	private static final List<String> OUTCOMES = List.of(AI, STATS_EMPTY, STATS_EXHAUSTED, STATS_PUBLISH_FAILED);
 
 	private static final List<String> REJECT_REASONS = List.of(REJECT_URL, REJECT_REFUSAL, REJECT_ROLE_LEAK,
-			REJECT_NOT_KOREAN, REJECT_TOO_LONG, REJECT_ECHO);
+			REJECT_PROMPT_LEAK, REJECT_NOT_KOREAN, REJECT_TOO_LONG, REJECT_ECHO);
 
 	private static final List<String> INGEST_RESULTS = List.of(PUBLISHED, FILTERED, PARSE_FAILED);
 

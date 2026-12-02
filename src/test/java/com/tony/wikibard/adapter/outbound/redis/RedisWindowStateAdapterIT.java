@@ -3,6 +3,7 @@ package com.tony.wikibard.adapter.outbound.redis;
 import com.tony.wikibard.core.port.out.WindowCounts;
 import com.tony.wikibard.core.port.out.WindowObservation;
 import com.tony.wikibard.support.InMemoryWindowStateAdapter;
+import com.tony.wikibard.support.SimpleMeterRegistryConfiguration;
 import com.tony.wikibard.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -26,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DataRedisTest
-@Import({TestcontainersConfiguration.class, RedisWindowStateAdapter.class})
+@Import({TestcontainersConfiguration.class, SimpleMeterRegistryConfiguration.class, RedisWindowStateAdapter.class})
 @Tag("integration")
 class RedisWindowStateAdapterIT {
 

@@ -1,6 +1,8 @@
 package com.tony.wikibard.adapter.outbound.redis;
 
+import com.tony.wikibard.support.SimpleMeterRegistryConfiguration;
 import com.tony.wikibard.support.TestcontainersConfiguration;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @DataRedisTest
-@Import({TestcontainersConfiguration.class, RedisCooldownAdapter.class})
+@Import({TestcontainersConfiguration.class, SimpleMeterRegistryConfiguration.class, RedisCooldownAdapter.class})
 @Tag("integration")
 class RedisCooldownAdapterIT {
 
@@ -70,8 +72,8 @@ class RedisCooldownAdapterIT {
 			secondTemplate.afterPropertiesSet();
 			assertNotEquals(clientId(firstTemplate), clientId(secondTemplate));
 
-			RedisCooldownAdapter first = new RedisCooldownAdapter(firstTemplate);
-			RedisCooldownAdapter second = new RedisCooldownAdapter(secondTemplate);
+			RedisCooldownAdapter first = new RedisCooldownAdapter(firstTemplate, new SimpleMeterRegistry());
+			RedisCooldownAdapter second = new RedisCooldownAdapter(secondTemplate, new SimpleMeterRegistry());
 			int threads = 16;
 			CountDownLatch start = new CountDownLatch(1);
 			CountDownLatch done = new CountDownLatch(threads);

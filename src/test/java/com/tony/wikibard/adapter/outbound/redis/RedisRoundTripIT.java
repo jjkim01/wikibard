@@ -7,6 +7,7 @@ import com.tony.wikibard.support.MutableClock;
 import com.tony.wikibard.support.NoopBurstNotificationPort;
 import com.tony.wikibard.support.InMemoryBurstTaskOutboxAdapter;
 import com.tony.wikibard.support.TestcontainersConfiguration;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -51,15 +52,15 @@ class RedisRoundTripIT {
 		stats = new StringRedisTemplate(connectionFactory);
 		stats.afterPropertiesSet();
 		service = new EditBurstDetectionService(
-				new RedisWindowStateAdapter(redis),
-				new RedisCooldownAdapter(redis),
+				new RedisWindowStateAdapter(redis, new SimpleMeterRegistry()),
+				new RedisCooldownAdapter(redis, new SimpleMeterRegistry()),
 				new NoopBurstNotificationPort(),
 				new InMemoryBurstTaskOutboxAdapter(),
 				event -> {
 				},
 				new MutableClock(Instant.parse("2026-11-14T00:00:00Z")));
 		service.detect(edit("warmup-" + UUID.randomUUID(), "ann", false, "warmup"));
-		new RedisCooldownAdapter(redis).tryAcquire("wiki:burst:cooldown:warmup:" + UUID.randomUUID(), 0L, 300_000L);
+		new RedisCooldownAdapter(redis, new SimpleMeterRegistry()).tryAcquire("wiki:burst:cooldown:warmup:" + UUID.randomUUID(), 0L, 300_000L);
 		redis.reset();
 	}
 

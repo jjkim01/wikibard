@@ -39,6 +39,8 @@ public final class WikibardMeters {
 
 	public static final String OUTBOX_RELAY_FAILURES = "wikibard.outbox.relay.failures";
 
+	public static final String REDIS_FAILURES = "wikibard.redis.failures";
+
 	public static final String TAG_RESULT = "result";
 
 	public static final String TAG_TOPIC = "topic";
@@ -75,6 +77,10 @@ public final class WikibardMeters {
 
 	public static final String RECORD_RETRY = "record_retry";
 
+	public static final String WINDOW_OBSERVE = "window_observe";
+
+	public static final String COOLDOWN_ACQUIRE = "cooldown_acquire";
+
 	public static final String REJECT_URL = "url";
 
 	public static final String REJECT_REFUSAL = "refusal";
@@ -100,6 +106,8 @@ public final class WikibardMeters {
 
 	private static final List<String> HISTORY_OPERATIONS = List.of(RECORD_DETECTED, RECORD_PROCESSING, RECORD_SUMMARY, OUTBOX_SAVE, RECORD_RETRY);
 
+	private static final List<String> REDIS_OPERATIONS = List.of(WINDOW_OBSERVE, COOLDOWN_ACQUIRE);
+
 	private WikibardMeters() {
 	}
 
@@ -122,6 +130,9 @@ public final class WikibardMeters {
 		}
 		for (String operation : HISTORY_OPERATIONS) {
 			Counter.builder(HISTORY_WRITE_FAILURES).tag(TAG_OPERATION, operation).register(registry);
+		}
+		for (String operation : REDIS_OPERATIONS) {
+			Counter.builder(REDIS_FAILURES).tag(TAG_OPERATION, operation).register(registry);
 		}
 		Counter.builder(OUTBOX_RELAYED).register(registry);
 		Counter.builder(OUTBOX_RELAY_FAILURES).register(registry);
@@ -188,6 +199,13 @@ public final class WikibardMeters {
 			return;
 		}
 		registry.counter(HISTORY_WRITE_FAILURES, TAG_OPERATION, operation).increment();
+	}
+
+	public static void redisFailure(MeterRegistry registry, String operation) {
+		if (!REDIS_OPERATIONS.contains(operation)) {
+			return;
+		}
+		registry.counter(REDIS_FAILURES, TAG_OPERATION, operation).increment();
 	}
 
 	public static void outboxRelayed(MeterRegistry registry, int count) {

@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DB가 죽어도 이력 쓰기가 호출 스레드를 오래 붙잡지 않고 실패를 삼키는지 확인한다.
+ * DB가 죽어도 이력 쓰기가 자신을 부른 Kafka 큐 처리를 오래 붙잡지 않고 실패를 삼키는지 확인한다.
  * 다른 테스트와 컨테이너를 공유하지 않도록 이 클래스만의 컨테이너를 쓴다.
  */
 @DataJpaTest

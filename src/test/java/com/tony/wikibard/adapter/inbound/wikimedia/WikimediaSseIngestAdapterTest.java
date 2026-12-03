@@ -5,6 +5,7 @@ import com.tony.wikibard.adapter.shared.WikibardMeters;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.springframework.kafka.KafkaException;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.util.retry.RetryBackoffSpec;
@@ -27,6 +28,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -252,6 +255,107 @@ class WikimediaSseIngestAdapterTest {
 			}
 			assertTrue(count(registry, WikibardMeters.INGEST_EVENTS, WikibardMeters.PARSE_FAILED) >= 1d, "requests=" + requests.get());
 			verify(kafkaTemplate, never()).send(anyString(), anyString(), anyString());
+		}
+		finally {
+			adapter.dispose();
+			server.stop(0);
+		}
+	}
+
+	/**
+	 * Kafka가 멈추면 send가 프로듀서 대기 시간(max.block.ms)만큼 호출한 스레드를 붙잡는다. 그 스레드가 Netty
+	 * 이벤트 루프면 같은 루프를 나눠 쓰는 다른 WebClient 연결도 함께 기다린다.
+	 */
+	@Test
+	void publishesOutsideTheNettyEventLoop() throws Exception {
+		List<String> threads = Collections.synchronizedList(new ArrayList<>());
+		@SuppressWarnings("unchecked")
+		KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
+		when(kafkaTemplate.send(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+			threads.add(Thread.currentThread().getName());
+			return CompletableFuture.completedFuture(null);
+		});
+		List<String> resumeHeaders = Collections.synchronizedList(new ArrayList<>());
+		runAgainst(kafkaTemplate, threeEvents(resumeHeaders), registry -> !threads.isEmpty(), Duration.ofSeconds(10));
+
+		assertFalse(threads.isEmpty(), "발행이 한 번은 일어나야 합니다.");
+		assertTrue(threads.stream().noneMatch(name -> name.startsWith("reactor-http")),
+				"Netty 이벤트 루프에서 발행하면 안 됩니다. threads=" + threads);
+	}
+
+	/**
+	 * 발행에 실패한 편집 이벤트를 건너뛰고 뒤의 이벤트 위치를 기억하면, 다시 연결해도 실패한 이벤트는 돌아오지 않는다.
+	 * 실패하면 마지막으로 발행한 위치부터 다시 받아야 한다.
+	 */
+	@Test
+	void resumesFromTheLastPublishedEventWhenASendFails() throws Exception {
+		@SuppressWarnings("unchecked")
+		KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
+		when(kafkaTemplate.send(anyString(), anyString(), anyString()))
+				.thenReturn(CompletableFuture.completedFuture(null));
+		when(kafkaTemplate.send(anyString(), eq("enwiki:B"), anyString()))
+				.thenThrow(new KafkaException("Send failed"))
+				.thenReturn(CompletableFuture.completedFuture(null));
+		List<String> resumeHeaders = Collections.synchronizedList(new ArrayList<>());
+		SimpleMeterRegistry registry = runAgainst(kafkaTemplate, threeEvents(resumeHeaders),
+				ignored -> resumeHeaders.size() >= 2, Duration.ofSeconds(10));
+
+		assertTrue(resumeHeaders.size() >= 2, "다시 연결해야 합니다. headers=" + resumeHeaders);
+		assertEquals("[\"a\",1]", resumeHeaders.get(1), "마지막으로 발행한 위치부터 다시 받아야 합니다.");
+		verify(kafkaTemplate, atLeast(2)).send(anyString(), eq("enwiki:B"), anyString());
+		assertTrue(registry.counter(WikibardMeters.INGEST_PUBLISH_FAILURES).count() >= 1d);
+		assertEquals(0d, count(registry, WikibardMeters.INGEST_EVENTS, WikibardMeters.PARSE_FAILED),
+				"발행 실패를 형식 오류로 세면 안 됩니다.");
+	}
+
+	/** 요청마다 Last-Event-ID를 남기고, 문서 A, B, C의 편집 이벤트를 보낸 뒤 연결을 끊는다. */
+	private static com.sun.net.httpserver.HttpHandler threeEvents(List<String> resumeHeaders) {
+		byte[] events = """
+				id: ["a",1]
+				data: {"wiki":"enwiki","title":"A","type":"edit","namespace":0,"server_name":"en.wikipedia.org"}
+
+				id: ["b",2]
+				data: {"wiki":"enwiki","title":"B","type":"edit","namespace":0,"server_name":"en.wikipedia.org"}
+
+				id: ["c",3]
+				data: {"wiki":"enwiki","title":"C","type":"edit","namespace":0,"server_name":"en.wikipedia.org"}
+
+				""".getBytes(StandardCharsets.UTF_8);
+		return exchange -> {
+			String header = exchange.getRequestHeaders().getFirst("Last-Event-ID");
+			resumeHeaders.add(header == null ? "" : header);
+			exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+			exchange.sendResponseHeaders(200, events.length + 32);
+			try (OutputStream output = exchange.getResponseBody()) {
+				output.write(events);
+				output.flush();
+			}
+		};
+	}
+
+	private static SimpleMeterRegistry runAgainst(KafkaTemplate<String, String> kafkaTemplate,
+			com.sun.net.httpserver.HttpHandler handler, java.util.function.Predicate<SimpleMeterRegistry> done,
+			Duration maxWait) throws Exception {
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/stream", handler);
+		server.start();
+		SimpleMeterRegistry registry = new SimpleMeterRegistry();
+		WikimediaSseIngestAdapter adapter = new WikimediaSseIngestAdapter(
+				kafkaTemplate,
+				JsonMapper.builder().build(),
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/stream",
+				"wiki-recentchange",
+				WebClient.create(),
+				registry,
+				Duration.ofSeconds(30),
+				WikimediaSseIngestAdapter.reconnectSpec(Duration.ofMillis(50), Duration.ofMillis(200)));
+		try {
+			adapter.run();
+			long deadline = System.nanoTime() + maxWait.toNanos();
+			while (!done.test(registry) && System.nanoTime() < deadline) {
+				Thread.sleep(50);
+			}
+			return registry;
 		}
 		finally {
 			adapter.dispose();

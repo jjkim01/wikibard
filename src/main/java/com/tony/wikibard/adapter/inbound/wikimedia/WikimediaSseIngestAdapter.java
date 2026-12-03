@@ -19,6 +19,8 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Scheduler;
+import reactor.core.scheduler.Schedulers;
 import reactor.util.retry.Retry;
 import reactor.util.retry.RetryBackoffSpec;
 import tools.jackson.databind.ObjectMapper;
@@ -63,6 +65,15 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 	private final RetryBackoffSpec reconnect;
 
 	private final AtomicReference<String> lastEventId = new AtomicReference<>();
+
+	/**
+	 * Kafka 발행을 맡는 전용 스레드. Kafka가 멈추면 프로듀서는 메타데이터를 다시 받을 때까지 send 호출 자체를
+	 * max.block.ms(기본 60초) 동안 붙잡는다. 이 대기를 Netty 이벤트 루프에서 하지 않으려고 따로 둔다. 이벤트 루프는
+	 * 다른 WebClient 연결(요약 어댑터의 MediaWiki API 호출)과 나눠 쓴다.
+	 * <p>Kafka가 멈춘 동안에는 이 스레드 앞의 대기열이 차면 스트림 읽기도 멈춘다. 놓친 편집 이벤트는 Kafka가 돌아온 뒤
+	 * 마지막으로 발행한 위치부터 다시 받는다. 스레드 하나만 두어 편집 이벤트를 받은 순서대로 발행한다.
+	 */
+	private final Scheduler publisher = Schedulers.newSingle("wikimedia-publish", true);
 
 	private Disposable subscription;
 
@@ -176,15 +187,23 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 								response.getStatusCode().value());
 					}
 				})
+				.filter(sse -> sse.data() != null)
+				.publishOn(publisher)
+				// 발행에 실패하면 오류로 끝내 재연결 흐름을 탄다. 아직 발행하지 못한 이벤트는 버리고,
+				// 마지막으로 발행한 위치부터 다시 받는다
+				.doOnNext(this::dispatch)
+				.doOnError(PublishFailedException.class, error -> log.warn(
+						"[SSE] 편집 이벤트를 Kafka에 발행하지 못했습니다. 마지막으로 발행한 위치부터 다시 받습니다. key={}",
+						error.key))
 				.retryWhen(reconnect.doBeforeRetry(signal -> {
 					Throwable failure = signal.failure();
-					log.warn("Wikimedia SSE 연결이 끊겼습니다. 재연결합니다. attempt={} cause={}",
+					log.warn("Wikimedia SSE에 다시 연결합니다. attempt={} cause={}",
 							signal.totalRetriesInARow() + 1,
 							failure.getClass().getName() + ": " + failure.getMessage());
 				}))
-				.filter(sse -> sse.data() != null)
 				.subscribe(
-						this::dispatch,
+						ignored -> {
+						},
 						error -> log.error("Wikimedia SSE 스트림이 종료되었습니다.", error));
 	}
 
@@ -199,11 +218,26 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 
 	}
 
+	/**
+	 * 편집 이벤트를 Kafka에 넘기지 못했음을 알린다. 이 이벤트의 위치는 기억하지 않으므로 재연결하면 다시 받는다.
+	 */
+	static final class PublishFailedException extends RuntimeException {
+
+		private final String key;
+
+		PublishFailedException(String key, Throwable cause) {
+			super("편집 이벤트를 Kafka에 발행하지 못했습니다. key=" + key, cause);
+			this.key = key;
+		}
+
+	}
+
 	void dispose() {
 		Disposable current = subscription;
 		if (current != null) {
 			current.dispose();
 		}
+		publisher.dispose();
 	}
 
 	private void dispatch(ServerSentEvent<String> sse) {
@@ -211,8 +245,11 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 		if (body == null || body.isBlank()) {
 			return;
 		}
+		WikimediaChangeDto data;
+		String key;
+		String value;
 		try {
-			WikimediaChangeDto data = objectMapper.readValue(body, WikimediaChangeDto.class);
+			data = objectMapper.readValue(body, WikimediaChangeDto.class);
 			if (!isWikipedia(data.serverName())) {
 				WikibardMeters.ingest(meterRegistry, WikibardMeters.FILTERED);
 				// 걸러낸 이벤트도 스트림 위치는 진행한다. 재연결 때 같은 이벤트를 다시 받지 않기 위해서다.
@@ -220,8 +257,15 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 				return;
 			}
 			ArticleEdit event = data.toDomain();
-			String key = event.wiki() + ":" + event.title();
-			String value = objectMapper.writeValueAsString(event);
+			key = event.wiki() + ":" + event.title();
+			value = objectMapper.writeValueAsString(event);
+		}
+		catch (RuntimeException ex) {
+			WikibardMeters.ingest(meterRegistry, WikibardMeters.PARSE_FAILED);
+			log.warn("recentchange 이벤트를 건너뜁니다.", ex);
+			return;
+		}
+		try {
 			kafkaTemplate.send(topic, key, value)
 					.whenComplete((result, ex) -> {
 						if (ex != null) {
@@ -229,14 +273,15 @@ public class WikimediaSseIngestAdapter implements CommandLineRunner {
 							log.warn("wiki-recentchange 발행에 실패했습니다. key={}", key, ex);
 						}
 					});
-			WikibardMeters.ingest(meterRegistry, WikibardMeters.PUBLISHED);
-			// 발행 성공 콜백까지 기다리지 않는다. send를 호출한 직후의 스트림 위치를 기억한다.
-			remember(sse);
 		}
 		catch (RuntimeException ex) {
-			WikibardMeters.ingest(meterRegistry, WikibardMeters.PARSE_FAILED);
-			log.warn("recentchange 이벤트를 건너뜁니다.", ex);
+			// send가 max.block.ms 안에 메시지를 받아들이지 못했다. 위치를 기억하지 않고 재연결로 넘긴다
+			WikibardMeters.ingestPublishFailure(meterRegistry);
+			throw new PublishFailedException(key, ex);
 		}
+		WikibardMeters.ingest(meterRegistry, WikibardMeters.PUBLISHED);
+		// 발행 성공 콜백까지 기다리지 않는다. send가 메시지를 받아들인 직후의 스트림 위치를 기억한다.
+		remember(sse);
 	}
 
 	private void remember(ServerSentEvent<String> sse) {

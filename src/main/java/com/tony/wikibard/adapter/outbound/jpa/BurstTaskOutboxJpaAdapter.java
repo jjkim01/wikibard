@@ -20,7 +20,7 @@ import java.util.List;
 
 /**
  * 이력 행과 작업 행을 한 트랜잭션으로 저장한다. 저장에 실패하면 로그와 지표만 남기고 false를 돌려주며,
- * 호출한 쪽이 통계 문구 폴백으로 이어 간다. 트랜잭션 밖에서 잡아야 롤백 표시가 남지 않으므로 TransactionTemplate을 쓴다.
+ * 호출한 쪽이 편집 횟수 문구 폴백으로 이어 간다. 트랜잭션 밖에서 잡아야 롤백 표시가 남지 않으므로 TransactionTemplate을 쓴다.
  */
 @Component
 public class BurstTaskOutboxJpaAdapter implements BurstTaskOutboxPort {

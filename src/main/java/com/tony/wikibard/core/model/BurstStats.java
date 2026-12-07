@@ -1,7 +1,7 @@
 package com.tony.wikibard.core.model;
 
 /**
- * 카드에 먼저 올리고 요약이 실패하면 남기는 통계 문구.
+ * 카드에 먼저 올리고 요약이 실패하면 남기는 편집 횟수 문구.
  */
 public final class BurstStats {
 

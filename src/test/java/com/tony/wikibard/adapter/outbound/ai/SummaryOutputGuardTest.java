@@ -17,7 +17,7 @@ class SummaryOutputGuardTest {
 
 	private static final List<String> NO_COMMENTS = List.of();
 
-	private static final String PROMPT = SpringAiSummaryAdapter.SYSTEM_PROMPT;
+	private static final String PROMPT = SpringAiSummaryAdapter.systemPrompt("0123456789abcdef");
 
 	@ParameterizedTest
 	@ValueSource(strings = {

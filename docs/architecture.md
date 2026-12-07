@@ -38,7 +38,7 @@ flowchart TD
 ```
 
 - **SSE 수신 (Wikimedia → 서버)**: 원천 SSE는 한 건씩 파싱하고, 실패한 한 건만 건너뜁니다. `*.wikipedia.org`가 아닌 이벤트는 Kafka에 넣지 않습니다. Kafka 발행에 실패하면 그 이벤트의 위치를 기억하지 않고 마지막으로 발행한 위치부터 다시 받습니다. Kafka가 멈춘 동안에는 수신도 멈추지만, 돌아온 뒤 놓친 편집 없이 이어 받습니다. 발행은 Netty 이벤트 루프가 아닌 전용 스레드에서 합니다(트러블슈팅 참고).
-  - **지수 백오프 (1초부터 최대 1분)**: 끊기면 1초 뒤 다시 연결하고, 계속 실패하면 대기 시간을 두 배씩 최대 1분까지 늘립니다. 재시도는 복구될 때까지 멈추지 않고, 대기 시간에는 ±50% 무작위 지연(jitter)이 붙습니다. Wikimedia는 연결을 15분마다 끊습니다([wikitech EventStreams 문서](https://wikitech.wikimedia.org/wiki/Event_Platform/EventStreams_HTTP_Service)). 그래서 연속 실패만 세고, 연결에 성공하면 다음 장애는 다시 1초부터 시작합니다. 누적 실패로 세던 때의 문제는 트러블슈팅에 있습니다.
+  - **지수 백오프 (1초부터 최대 1분)**: 끊기면 1초 뒤 다시 연결하고, 계속 실패하면 대기 시간을 두 배씩 최대 1분까지 늘립니다. 재시도는 복구될 때까지 멈추지 않고, 대기 시간에는 ±50% 무작위 지연(jitter)이 붙습니다. Wikimedia는 연결을 15분마다 끊습니다([wikitech EventStreams 문서](https://wikitech.wikimedia.org/wiki/Event_Platform/EventStreams_HTTP_Service)). 그래서 연속 실패만 세고, 연결에 성공하면 다음 장애는 다시 1초부터 시작합니다.
   - **읽기 타임아웃의 근거**: 잡으려는 것은 네트워크 전환이나 중간 장비가 연결을 버려 오류 없이 조용히 끊기는 경우입니다. 서버가 오류 없이 스트림을 끝내도 같은 재연결 흐름을 탑니다. 30초는 2026-12-01에 recentchange를 5분 잰 결과(초당 28.6건, 이벤트 사이 최대 간격 1.38초)로 정했고, 같은 스트림을 중계하는 Listen to Wikipedia의 wikimon도 30초를 씁니다.
 - **편집 이벤트 큐 처리**: Kafka 편집 이벤트 큐(`wiki-recentchange`)는 파티션이 3개지만, 리스너의 `concurrency`를 지정하지 않아 편집을 한 번에 한 건씩 차례로 처리합니다. 메시지 키가 `wiki:title`이라 같은 문서의 편집은 항상 순서대로 처리됩니다. 파티션을 3개로 나눠 둔 것은 확장에 대비해서입니다. 같은 문서의 편집은 항상 같은 파티션에 들어가므로, 나중에 `concurrency`를 3까지 올려도 문서별 순서는 지켜집니다.
 - **SSE 송신 (서버 → 브라우저)**: Servlet 응답 쓰기는 블로킹이라, 편집 이벤트 큐를 처리하는 중에 브라우저에 직접 쓰면, 데이터를 읽지 않는 연결 하나 때문에 편집 이벤트 큐의 처리가 통째로 멈출 수 있습니다.
@@ -174,22 +174,14 @@ flowchart TD
 - **결과**: 2026-11-14 로컬 실행 38건에서 요약 1회 합계 중앙값 2.23초(1.69–3.18초), LLM 구간 중앙값 1.12초, 큐 대기 중앙값 9ms였습니다. 진단이 끝난 뒤 구간별 로그는 빼고, 요약 1회의 총 소요 시간만 로그와 지표(`wikibard.summary.duration`)로 남겼습니다.
 - **배운 점**: 구조를 바꾸기 전에 구간별로 먼저 재야 했습니다. 단일 큐는 순서와 버퍼를 주었지만 타임아웃을 고치지는 못했습니다.
 
-### 이벤트 하나 때문에 원천 스트림 전체가 끊김
-
-- **원인**: DTO의 `bot` 필드가 원시 `boolean`이라 `null`이 오자 디코딩이 실패했고, 그 실패가 스트림 전체의 에러가 되어 연결이 통째로 다시 맺어졌습니다.
-- **조치**: `Boolean`으로 바꾸고 `null`은 `false`로 봅니다. 본문을 문자열로 받아 한 건씩 파싱해, 실패를 메시지 단위로 가둡니다(`9f9afe0`).
-
-### 재연결 대기가 계속 늘어나는 설정
-
-- **원인**: 백오프가 실행 이후 누적 실패 횟수로 계산되어, 서버가 15분마다 끊을 때마다 대기가 길어졌습니다.
-- **조치**: `transientErrors(true)`로 연속 실패만 세고(`d8e0393`), `Last-Event-ID`로 이어 받습니다(`5f7003f`).
-
 ### Kafka가 멈추면 편집 이벤트가 버려짐
 
 - **증상**: 2026-12-03 로컬 실행에서 Kafka 컨테이너를 90초 멈추자, SSE 수신 어댑터가 Kafka 발행 한 번에 60초를 기다린 끝에 편집 이벤트 1건을 버렸습니다. 이 실패는 형식 오류(`parse_failed`)로 세어졌고, 그 뒤 이벤트의 위치를 기억해 Kafka가 돌아온 뒤 이어 받아도 버린 이벤트는 돌아오지 않았습니다.
 - **원인**: Kafka 4.x 프로듀서는 브로커가 모두 끊기면 메타데이터를 비우고 다시 받습니다(rebootstrap). 그동안 `KafkaTemplate.send`는 future를 돌려주기 전에 `max.block.ms`(기본 60초) 동안 호출한 스레드를 붙잡습니다. 어댑터는 이 실패를 형식 오류와 같은 `catch`에서 받아 건너뛰었습니다. 기다린 스레드는 Wikimedia SSE를 읽는 Netty 이벤트 루프였습니다.
-- **조치**: `send`가 실패하면 그 이벤트의 위치를 기억하지 않고 연결을 끝내, 마지막으로 발행한 위치부터 다시 받습니다. 발행 실패는 형식 오류와 나눠 `wikibard.ingest.publish.failures`로 셉니다. 이벤트 루프에서 오래 기다리지 않도록 발행을 전용 스레드 하나(`wikimedia-publish`)로 옮겨 받은 순서대로 발행합니다. 다만 같은 이벤트 루프를 쓰는 다른 연결은 요약 어댑터의 MediaWiki API 호출뿐이고, 요약도 Kafka를 거쳐 오므로 Kafka 장애 중에는 함께 멈춥니다. 그래서 스레드를 옮긴 효과는 작습니다. Kafka가 멈춘 동안 수신이 멈추는 것도 그대로입니다. 발행 스레드가 기다리는 동안 그 앞의 대기열이 차면 스트림 읽기도 멈춥니다. `max.block.ms`는 줄이지 않았습니다. Kafka가 돌아오면 기다리던 `send`가 바로 끝나므로 줄여도 복구가 빨라지지 않고, 장애 중 Wikimedia에 다시 연결하는 횟수만 늘어납니다.
+- **조치**: `send`가 실패하면 그 이벤트의 위치를 기억하지 않고 연결을 끝내, 마지막으로 발행한 위치부터 다시 받습니다. 발행 실패는 형식 오류와 나눠 `wikibard.ingest.publish.failures`로 셉니다. 이벤트 루프에서 오래 기다리지 않도록 발행을 전용 스레드 하나(`wikimedia-publish`)로 옮겨 받은 순서대로 발행합니다.
 - **결과**: 같은 실험을 다시 했습니다. 발행은 `wikimedia-publish` 스레드에서 60초 기다린 끝에 1번 실패했고, 형식 오류로 세어진 이벤트는 0건이었습니다. 어댑터는 3초 뒤 마지막으로 발행한 위치부터 다시 받았고, Kafka를 다시 켜자 4초 안에 밀린 편집 이벤트 1,193건을 발행했습니다. 장애 전 발행 속도(초당 12.5건)로 91초 동안 쌓였을 양과 비슷합니다. 실패했던 편집 이벤트는 토픽에 정확히 1번 들어갔습니다. 회귀는 `WikimediaSseIngestAdapterTest`가 막습니다(실패 뒤 이어 받는 위치, 발행 스레드).
+- **효과의 한계**: 같은 이벤트 루프를 쓰는 다른 연결은 요약 어댑터의 MediaWiki API 호출뿐이고, 요약도 Kafka를 거쳐 오므로 Kafka 장애 중에는 함께 멈춥니다. 그래서 스레드를 옮긴 효과는 작습니다. Kafka가 멈춘 동안 수신이 멈추는 것도 그대로입니다. 발행 스레드가 기다리는 동안 그 앞의 대기열이 차면 스트림 읽기도 멈춥니다.
+- **`max.block.ms`를 줄이지 않은 이유**: Kafka가 돌아오면 기다리던 `send`가 바로 끝나므로 줄여도 복구가 빨라지지 않고, 장애 중 Wikimedia에 다시 연결하는 횟수만 늘어납니다.
 
 ## 7. 패키지와 의존 규칙
 
@@ -205,17 +197,22 @@ com.tony.wikibard
 │   ├── inbound         wikimedia(SSE 수신), kafka(리스너), web(컨트롤러), scheduler(릴레이)
 │   ├── outbound        redis, kafka, jpa, sse, ai
 │   └── shared          SoundscapeSseBroadcaster, WikibardMeters
-└── config              CoreConfig(빈 조립), Kafka 큐(토픽)와 에러 핸들러, Redis 클라이언트, 시계, 지표
+└── config              CoreConfig(빈 조립), Kafka 큐(토픽)와 에러 핸들러, Redis 클라이언트, 시계, 스케줄링, 지표
 ```
 
-어댑터끼리 함께 쓰는 값(SSE 연결 목록, 지표 이름)은 인바운드와 아웃바운드 어느 쪽에도 속하지 않아 `adapter.shared`에 따로 두었습니다. `HexagonalArchitectureTest`(ArchUnit)가 다음을 검증합니다.
+`SoundscapeSseBroadcaster`(SSE 연결 목록)는 웹 컨트롤러(인바운드)가 브라우저 연결을 등록할 때도, SSE 어댑터(아웃바운드)가 이벤트를 보낼 때도 씁니다. 인바운드와 아웃바운드는 서로 참조할 수 없으므로, 이처럼 양쪽이 함께 쓰는 것(SSE 연결 목록, 지표 이름)은 `adapter.shared`에 따로 두었습니다. `HexagonalArchitectureTest`(ArchUnit)가 다음을 검증합니다.
 
 - 코어는 코어 자신과 `java.*`만 참조합니다.
 - 어댑터는 `config`를 참조하지 않고, `core.service` 구현 대신 포트만 부릅니다.
 - 인바운드와 아웃바운드 어댑터는 서로 참조하지 않습니다. 같은 방향 안의 기술 패키지끼리도 참조하지 않습니다.
 - `adapter.shared`는 인바운드와 아웃바운드 어댑터를 참조하지 않습니다.
 
-실행 중 지표는 관리 포트(`127.0.0.1:8081`)의 `/actuator/metrics`에서 `wikibard.*`로 봅니다. 서비스 포트(8080)에는 Actuator가 없고, 관리 포트는 서버 자신만 접근할 수 있습니다(`MANAGEMENT_PORT`, `MANAGEMENT_ADDRESS`로 변경). 지표에는 요약 결과, 검사에서 걸러진 요약, Kafka 재시도와 DLT, 수신량, 아웃박스 릴레이, 이력 쓰기 실패, Redis 판정 실패가 있습니다.
+실행 중 지표는 관리 포트(`127.0.0.1:8081`)의 `/actuator/metrics`에서 `wikibard.*`로 봅니다. 서비스 포트(8080)에는 Actuator가 없고, 관리 포트는 서버 자신만 접근할 수 있습니다(`MANAGEMENT_PORT`, `MANAGEMENT_ADDRESS`로 변경). 지표는 14개입니다.
+
+- **수신**: `wikibard.ingest.events`(발행, 걸러짐, 형식 오류), `wikibard.ingest.publish.failures`(Kafka 발행 실패), `wikibard.ingest.sse.connections`(Wikimedia 연결 성공 횟수)
+- **처리**: `wikibard.consume.events`(본문 편집, 건너뜀), `wikibard.redis.failures`(윈도우, 쿨다운), `wikibard.kafka.delivery.failures`(재시도한 처리 실패), `wikibard.kafka.dlt`(DLT로 보낸 메시지)
+- **요약**: `wikibard.summary.outcome`(AI 요약, 편집 횟수 문구), `wikibard.summary.duration`(요약 1회 소요 시간), `wikibard.summary.queue.wait`(요약 큐 대기 시간), `wikibard.summary.rejected`(출력 검사에서 걸러진 이유)
+- **저장**: `wikibard.history.write.failures`(이력 쓰기 실패), `wikibard.outbox.relayed`(릴레이가 발행한 작업 수), `wikibard.outbox.relay.failures`(릴레이 실패)
 
 ## 8. 한계와 다음 단계
 

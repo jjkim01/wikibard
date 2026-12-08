@@ -1,6 +1,7 @@
 # 로컬 개발용이다. Docker는 포트를 기본으로 모든 네트워크(0.0.0.0)에 열고 호스트 방화벽도 거치지 않으므로,
 # 인증 없는 Redis, Kafka가 같은 네트워크에 노출되지 않게 호스트 포트를 127.0.0.1에만 묶는다.
-# 기본으로는 Redis, Kafka, PostgreSQL만 띄우고, 앱은 app 프로필을 켰을 때만 띄운다.
+# 앱을 Docker 밖(bootRun)에서 실행할 때는 `docker compose up redis postgres kafka`처럼 서비스 이름을 적어
+# 인프라만 띄운다. 앱 컨테이너까지 뜨면 앱이 두 개가 되어 Kafka 파티션을 나눠 갖는다.
 name: wikibard
 
 services:
@@ -61,7 +62,6 @@ services:
       start_period: 30s
 
   app:
-    profiles: [app]
     build: .
     ports:
       - "127.0.0.1:8080:8080"

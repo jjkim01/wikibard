@@ -55,25 +55,19 @@ SSE는 두 곳에서 씁니다. 위키백과 편집을 Wikimedia EventStreams에
 
 ## 시작하기
 
-필요한 것: Docker. 앱을 Docker 밖에서 실행하려면 JDK 21도 필요합니다.
-
 ```bash
-cp .env.example .env                           # .env에 DB 비밀번호와 (선택) LLM API 키를 적습니다
-docker compose --profile app up --build --wait # 앱까지 모두 Docker로 실행
+cp .env.example .env          # 복사한 뒤 .env 값을 채웁니다
+docker compose up -d --build
 ```
 
-개발할 때는 Redis, Kafka, PostgreSQL만 Docker로 띄우고 앱은 직접 실행합니다.
+### 개발할 때 (앱은 직접 실행)
 
 ```bash
-docker compose up --wait
+docker compose up --wait redis postgres kafka
 ./gradlew bootRun
 ```
 
-`docker compose`는 포트를 이 컴퓨터(127.0.0.1)에만 엽니다. DB 비밀번호와 LLM 키는 컨테이너에 환경 변수가 아니라 Docker Compose secrets 파일로 넣습니다.
-
-LLM 키(`LLM_API_KEY`)가 없으면 AI 요약 대신 편집 횟수 문구로 동작합니다. 요약은 OpenAI 호환 API를 쓰며 기본값은 Groq입니다. 다른 공급자는 `LLM_BASE_URL`과 `LLM_MODEL`로 바꿀 수 있습니다.
-
-브라우저에서 http://localhost:8080 을 열고 화면을 한 번 클릭하면 소리가 납니다.
+실행한 뒤 http://localhost:8080 을 열고 화면을 한 번 클릭하면 소리가 납니다.
 
 ## 테스트
 

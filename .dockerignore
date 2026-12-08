@@ -1,6 +1,9 @@
-# 이미지 빌드 컨텍스트에서 제외할 것. 비밀값 파일이 이미지 레이어에 들어가지 않게 한다
-.env
-.git
-.gradle
-build
-logs
+# 이미지 빌드 컨텍스트에는 Dockerfile이 쓰는 파일만 보낸다.
+# 모두 제외한 뒤 필요한 것만 허용해, 비밀값 파일(.env)이나 git에 올리지 않는 로컬 파일이
+# 새로 생겨도 빌드 컨텍스트와 이미지에 들어가지 않게 한다. Dockerfile에서 복사하는 경로가 늘면 여기에도 더한다
+*
+!gradlew
+!gradle/
+!build.gradle
+!settings.gradle
+!src/main/
